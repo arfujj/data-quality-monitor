@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-header">
+  <h1 class="page-title">Upload #{{ upload.id }}</h1>
+  <p class="page-subtitle">Staged data details and next action.</p>
+</section>
+
+<section class="stack">
+  <article class="card">
+    <h2 class="card-title">Upload Metadata</h2>
+    <div class="meta-row">
+      <span><span class="meta-key">Original File:</span> <span class="meta-value">{{ upload.original_filename }}</span></span>
+      <span><span class="meta-key">Dataset Name:</span> <span class="meta-value">{{ upload.dataset_name }}</span></span>
+      <span><span class="meta-key">Staged Table:</span> <span class="meta-value">{{ upload.table_name }}</span></span>
+      <span><span class="meta-key">Rows:</span> <span class="meta-value">{{ upload.row_count }}</span></span>
+      <span><span class="meta-key">Created At:</span> <span class="meta-value">{{ upload.created_at }}</span></span>
+    </div>
+    <div class="actions" style="margin-top: var(--space-4);">
+      <a class="button" href="/uploads/{{ upload.id }}/configure">Configure checks</a>
+      <a class="button secondary" href="/uploads/new">New upload</a>
+    </div>
+  </article>
+
+  <article class="card">
+    <h3 class="card-title">Columns</h3>
+    {% if upload.columns %}
+    <table>
+      <thead>
+        <tr>
+          <th>Column</th>
+          <th>Type</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for col in upload.columns %}
+        <tr>
+          <td>{{ col.column }}</td>
+          <td><span class="badge neutral">{{ col.inferred_type }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p>No schema metadata available.</p>
+    {% endif %}
+  </article>
+</section>
+{% endblock %}

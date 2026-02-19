@@ -78,7 +78,7 @@ def _normalize_preview_value(value: Any) -> Any:
     return value
 
 
-def parse_upload_for_preview(filename: str, content: bytes) -> dict[str, Any]:
+def parse_upload_dataframe(filename: str, content: bytes) -> pd.DataFrame:
     ext = os.path.splitext(filename.lower())[1]
     if ext not in ALLOWED_EXTENSIONS:
         raise ValueError("Unsupported file format. Use .csv or .xlsx")
@@ -98,11 +98,20 @@ def parse_upload_for_preview(filename: str, content: bytes) -> dict[str, Any]:
 
     sanitized_columns = sanitize_column_names([str(col) for col in df.columns])
     df.columns = sanitized_columns
+    return df
 
-    schema = [
+
+def infer_schema(df: pd.DataFrame) -> list[dict[str, str]]:
+    return [
         {"column": col, "inferred_type": _infer_series_type(df[col])}
         for col in df.columns
     ]
+
+
+def parse_upload_for_preview(filename: str, content: bytes) -> dict[str, Any]:
+    df = parse_upload_dataframe(filename, content)
+
+    schema = infer_schema(df)
 
     preview_df = df.head(20).copy()
     preview_rows: list[dict[str, Any]] = []

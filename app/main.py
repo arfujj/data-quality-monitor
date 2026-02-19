@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+import os
+import re
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Form, File, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
 from app.config_loader import load_config_files
@@ -17,13 +20,56 @@ import threading
 from app.models import Alert, CheckResult, Dataset, Run
 from app.runner import run_dataset_checks
 from app.scheduler import SCHEDULER, start_scheduler, stop_scheduler
-from app.upload_utils import default_dataset_name, parse_upload_for_preview
+from app.upload_utils import (
+    default_dataset_name,
+    infer_schema,
+    parse_upload_dataframe,
+    parse_upload_for_preview,
+)
+from app.upload_metadata import (
+    create_upload_record,
+    get_upload_record,
+    init_upload_metadata_db,
+)
 
 logging.basicConfig(level=logging.INFO)
 
 app = FastAPI(title="Data Quality Monitor")
 templates = Jinja2Templates(directory="app/templates")
 PREVIEW_STORE: dict[str, dict] = {}
+
+
+def _slugify(value: str) -> str:
+    slug = value.strip().lower()
+    slug = re.sub(r"\s+", "_", slug)
+    slug = re.sub(r"[^a-z0-9_]", "_", slug)
+    slug = re.sub(r"_+", "_", slug).strip("_")
+    return slug or "dataset"
+
+
+def _get_source_engine():
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        raise ValueError("DATABASE_URL is required to stage uploaded data into Postgres")
+    return create_engine(database_url)
+
+
+def _ingest_dataframe_to_postgres(df, dataset_name: str) -> str:
+    slug = _slugify(dataset_name)
+    table_name = f"upload_{slug}_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}"
+    engine = _get_source_engine()
+    with engine.begin() as conn:
+        conn.execute(text("CREATE SCHEMA IF NOT EXISTS uploads"))
+    df.to_sql(
+        name=table_name,
+        con=engine,
+        schema="uploads",
+        if_exists="fail",
+        index=False,
+        chunksize=10_000,
+        method="multi",
+    )
+    return f"uploads.{table_name}"
 
 
 def _load_config_map() -> dict[str, dict]:
@@ -82,6 +128,7 @@ def _run_dataset_in_background(dataset_id: int, run_id: int, config: dict) -> No
 @app.on_event("startup")
 def on_startup():
     Base.metadata.create_all(bind=ENGINE)
+    init_upload_metadata_db()
     config_map = _load_config_map()
     db = SessionLocal()
     try:
@@ -165,6 +212,65 @@ async def upload_preview(
     )
 
 
+@app.post("/uploads/ingest", response_class=HTMLResponse)
+async def upload_ingest(
+    request: Request,
+    file: UploadFile = File(...),
+    dataset_name: str | None = Form(None),
+):
+    if not file.filename:
+        return templates.TemplateResponse(
+            "upload_new.html",
+            {"request": request, "error": "Please provide a CSV or XLSX file."},
+            status_code=400,
+        )
+
+    final_dataset_name = (dataset_name or "").strip() or default_dataset_name(file.filename)
+    try:
+        content = await file.read()
+        df = parse_upload_dataframe(file.filename, content)
+        schema = infer_schema(df)
+    except ValueError as exc:
+        return templates.TemplateResponse(
+            "upload_new.html",
+            {"request": request, "error": str(exc)},
+            status_code=400,
+        )
+    except Exception:
+        return templates.TemplateResponse(
+            "upload_new.html",
+            {"request": request, "error": "Could not parse file. Please verify format/content."},
+            status_code=400,
+        )
+
+    try:
+        full_table_name = _ingest_dataframe_to_postgres(df, final_dataset_name)
+    except ValueError as exc:
+        return templates.TemplateResponse(
+            "upload_new.html",
+            {"request": request, "error": str(exc)},
+            status_code=400,
+        )
+    except Exception:
+        return templates.TemplateResponse(
+            "upload_new.html",
+            {
+                "request": request,
+                "error": "Database ingestion failed. Please verify Postgres connectivity and table constraints.",
+            },
+            status_code=500,
+        )
+
+    upload_id = create_upload_record(
+        original_filename=file.filename,
+        dataset_name=final_dataset_name,
+        table_name=full_table_name,
+        row_count=int(len(df)),
+        columns_json=json.dumps(schema),
+    )
+    return RedirectResponse(url=f"/uploads/{upload_id}", status_code=303)
+
+
 @app.post("/uploads/continue", response_class=HTMLResponse)
 def upload_continue(request: Request, preview_id: str = Form(...)):
     preview = PREVIEW_STORE.get(preview_id)
@@ -173,6 +279,32 @@ def upload_continue(request: Request, preview_id: str = Form(...)):
     return templates.TemplateResponse(
         "upload_continue.html",
         {"request": request, "preview": preview, "preview_id": preview_id},
+    )
+
+
+@app.get("/uploads/{upload_id}", response_class=HTMLResponse)
+def upload_detail(upload_id: int, request: Request):
+    upload = get_upload_record(upload_id)
+    if upload is None:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    try:
+        upload["columns"] = json.loads(upload["columns_json"])
+    except json.JSONDecodeError:
+        upload["columns"] = []
+    return templates.TemplateResponse(
+        "upload_detail.html",
+        {"request": request, "upload": upload},
+    )
+
+
+@app.get("/uploads/{upload_id}/configure", response_class=HTMLResponse)
+def upload_configure(upload_id: int, request: Request):
+    upload = get_upload_record(upload_id)
+    if upload is None:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    return templates.TemplateResponse(
+        "upload_configure.html",
+        {"request": request, "upload": upload},
     )
 
 

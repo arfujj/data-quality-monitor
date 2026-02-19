@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-header">
+  <h1 class="page-title">Configure Checks</h1>
+  <p class="page-subtitle">Start from this staged upload table.</p>
+</section>
+
+<article class="card">
+  <h2 class="card-title">Suggested YAML</h2>
+  <pre>datasets:
+  - name: {{ upload.dataset_name }}
+    description: Uploaded dataset from {{ upload.original_filename }}
+    table: {{ upload.table_name }}
+    checks:
+      - type: freshness
+        timestamp_col: updated_at
+        threshold_minutes: 60
+      - type: row_count_anomaly
+        baseline_days: 7
+        threshold_pct: 0.2</pre>
+  <div class="actions" style="margin-top: var(--space-3);">
+    <a class="button" href="/datasets">Back to Datasets</a>
+    <a class="button secondary" href="/uploads/{{ upload.id }}">Back to Upload</a>
+  </div>
+</article>
+{% endblock %}

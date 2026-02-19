@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-header">
+  <h1 class="page-title">Upload Preview</h1>
+  <p class="page-subtitle">Review inferred schema and sample rows before proceeding.</p>
+</section>
+
+<section class="stack">
+  <article class="card">
+    <h2 class="card-title">File Summary</h2>
+    <div class="meta-row">
+      <span><span class="meta-key">Source File:</span> <span class="meta-value">{{ preview.source_filename }}</span></span>
+      <span><span class="meta-key">Dataset Name:</span> <span class="meta-value">{{ preview.dataset_name }}</span></span>
+      <span><span class="meta-key">Rows:</span> <span class="meta-value">{{ preview.row_count }}</span></span>
+      <span><span class="meta-key">Columns:</span> <span class="meta-value">{{ preview.columns|length }}</span></span>
+    </div>
+  </article>
+
+  <section class="grid grid-2">
+    <article class="card">
+      <h3 class="card-title">Inferred Schema</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Column</th>
+            <th>Type</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for col in preview.schema %}
+          <tr>
+            <td>{{ col.column }}</td>
+            <td><span class="badge neutral">{{ col.inferred_type }}</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </article>
+
+    <article class="card">
+      <h3 class="card-title">Actions</h3>
+      <form method="post" action="/uploads/continue" class="stack">
+        <input type="hidden" name="preview_id" value="{{ preview_id }}" />
+        <button class="button" type="submit">Continue</button>
+        <a class="button secondary" href="/uploads/new">Upload another file</a>
+      </form>
+    </article>
+  </section>
+
+  <article class="card">
+    <h3 class="card-title">First 20 Rows</h3>
+    <div style="overflow:auto;">
+      <table>
+        <thead>
+          <tr>
+            {% for col in preview.columns %}
+            <th>{{ col }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in preview.preview_rows %}
+          <tr>
+            {% for col in preview.columns %}
+            <td>{{ row.get(col) }}</td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+</section>
+{% endblock %}

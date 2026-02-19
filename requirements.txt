@@ -10,3 +10,5 @@ pytest
 black
 ruff
 python-multipart
+pandas
+openpyxl

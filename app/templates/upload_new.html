@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-header">
+  <h1 class="page-title">New Upload</h1>
+  <p class="page-subtitle">Upload CSV or Excel, inspect schema, then continue without re-upload.</p>
+</section>
+
+<article class="card" style="max-width: 760px;">
+  <h2 class="card-title">Upload File</h2>
+  {% if error %}
+  <div class="banner error">{{ error }}</div>
+  {% endif %}
+  <form method="post" action="/uploads/preview" enctype="multipart/form-data" class="stack">
+    <div>
+      <label for="dataset_name"><strong>Dataset Name (optional)</strong></label>
+      <div style="margin-top: var(--space-2);">
+        <input id="dataset_name" name="dataset_name" type="text" placeholder="Defaults to filename" />
+      </div>
+    </div>
+    <div>
+      <label for="file"><strong>File</strong></label>
+      <div style="margin-top: var(--space-2);">
+        <input id="file" name="file" type="file" accept=".csv,.xlsx" required />
+      </div>
+      <p class="page-subtitle">Limits: 10MB, 200,000 rows, 200 columns.</p>
+    </div>
+    <div class="actions">
+      <button class="button" type="submit">Preview Upload</button>
+    </div>
+  </form>
+</article>
+{% endblock %}

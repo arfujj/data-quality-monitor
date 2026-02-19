@@ -302,6 +302,7 @@
         <div class="nav-links">
           <a class="nav-link {% if request.url.path.startswith('/datasets') or request.url.path == '/' %}active{% endif %}" href="/datasets">Datasets</a>
           <a class="nav-link {% if request.url.path.startswith('/alerts') %}active{% endif %}" href="/alerts">Alerts</a>
+          <a class="nav-link {% if request.url.path.startswith('/uploads') %}active{% endif %}" href="/uploads/new">Uploads</a>
         </div>
       </div>
     </nav>

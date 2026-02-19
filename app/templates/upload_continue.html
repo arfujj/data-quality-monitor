@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-header">
+  <h1 class="page-title">Upload Continue</h1>
+  <p class="page-subtitle">Preview payload is preserved server-side and ready for the next ingestion step.</p>
+</section>
+
+<article class="card" style="max-width: 820px;">
+  <h2 class="card-title">Payload Ready</h2>
+  <div class="meta-row">
+    <span><span class="meta-key">Dataset:</span> <span class="meta-value">{{ preview.dataset_name }}</span></span>
+    <span><span class="meta-key">Rows:</span> <span class="meta-value">{{ preview.row_count }}</span></span>
+    <span><span class="meta-key">Columns:</span> <span class="meta-value">{{ preview.columns|length }}</span></span>
+    <span><span class="meta-key">Preview ID:</span> <span class="meta-value">{{ preview_id }}</span></span>
+  </div>
+  <p style="margin-top: var(--space-4);">Next ingestion step can consume this preview payload without requiring file re-upload.</p>
+  <div class="actions" style="margin-top: var(--space-3);">
+    <a class="button" href="/uploads/new">New Upload</a>
+    <a class="button secondary" href="/datasets">Back to Datasets</a>
+  </div>
+</article>
+{% endblock %}

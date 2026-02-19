@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Form
+from fastapi import Depends, FastAPI, HTTPException, Request, Form, File, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
@@ -17,11 +17,13 @@ import threading
 from app.models import Alert, CheckResult, Dataset, Run
 from app.runner import run_dataset_checks
 from app.scheduler import SCHEDULER, start_scheduler, stop_scheduler
+from app.upload_utils import default_dataset_name, parse_upload_for_preview
 
 logging.basicConfig(level=logging.INFO)
 
 app = FastAPI(title="Data Quality Monitor")
 templates = Jinja2Templates(directory="app/templates")
+PREVIEW_STORE: dict[str, dict] = {}
 
 
 def _load_config_map() -> dict[str, dict]:
@@ -114,6 +116,64 @@ def health():
 @app.get("/", response_class=HTMLResponse)
 def root():
     return RedirectResponse(url="/datasets")
+
+
+@app.get("/uploads/new", response_class=HTMLResponse)
+def upload_new(request: Request):
+    return templates.TemplateResponse("upload_new.html", {"request": request, "error": None})
+
+
+@app.post("/uploads/preview", response_class=HTMLResponse)
+async def upload_preview(
+    request: Request,
+    file: UploadFile = File(...),
+    dataset_name: str | None = Form(None),
+):
+    if not file.filename:
+        return templates.TemplateResponse(
+            "upload_new.html",
+            {"request": request, "error": "Please provide a CSV or XLSX file."},
+            status_code=400,
+        )
+
+    try:
+        content = await file.read()
+        preview = parse_upload_for_preview(file.filename, content)
+    except ValueError as exc:
+        return templates.TemplateResponse(
+            "upload_new.html",
+            {"request": request, "error": str(exc)},
+            status_code=400,
+        )
+    except Exception:
+        return templates.TemplateResponse(
+            "upload_new.html",
+            {"request": request, "error": "Could not parse file. Please verify format/content."},
+            status_code=400,
+        )
+
+    final_dataset_name = (dataset_name or "").strip() or default_dataset_name(file.filename)
+    preview["dataset_name"] = final_dataset_name
+    preview["source_filename"] = file.filename
+
+    preview_id = str(uuid.uuid4())
+    PREVIEW_STORE[preview_id] = preview
+
+    return templates.TemplateResponse(
+        "upload_preview.html",
+        {"request": request, "preview": preview, "preview_id": preview_id},
+    )
+
+
+@app.post("/uploads/continue", response_class=HTMLResponse)
+def upload_continue(request: Request, preview_id: str = Form(...)):
+    preview = PREVIEW_STORE.get(preview_id)
+    if not preview:
+        raise HTTPException(status_code=404, detail="Preview not found or expired")
+    return templates.TemplateResponse(
+        "upload_continue.html",
+        {"request": request, "preview": preview, "preview_id": preview_id},
+    )
 
 
 @app.get("/datasets", response_class=HTMLResponse)

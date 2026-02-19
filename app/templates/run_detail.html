@@ -26,11 +26,30 @@
   </div>
 
   <h3>Checks</h3>
+  <div class="card">
+    <p id="previous-run-info"></p>
+    <p>
+      <span class="badge pass" id="chip-pass">PASS: 0</span>
+      <span class="badge fail" id="chip-fail">FAIL: 0</span>
+      <span class="badge skip" id="chip-skip">SKIP: 0</span>
+    </p>
+    <p>
+      <button class="button" id="filter-all" type="button">All</button>
+      <button class="button" id="filter-pass" type="button">PASS</button>
+      <button class="button" id="filter-fail" type="button">FAIL</button>
+      <button class="button" id="filter-skip" type="button">SKIP</button>
+    </p>
+    <p>
+      <input id="search-checks" type="text" placeholder="Search check name or message" />
+      <label><input id="only-changes" type="checkbox" /> Only show changes vs previous run</label>
+    </p>
+  </div>
   <table id="checks-table">
     <thead>
       <tr>
         <th>Check</th>
         <th>Status</th>
+        <th>Diff</th>
         <th>Duration</th>
         <th>Value</th>
         <th>Threshold</th>
@@ -51,6 +70,22 @@
   const stepRunning = document.getElementById("step-running");
   const stepCompleted = document.getElementById("step-completed");
   const runMeta = document.getElementById("run-meta");
+  const previousRunInfo = document.getElementById("previous-run-info");
+  const searchInput = document.getElementById("search-checks");
+  const onlyChangesToggle = document.getElementById("only-changes");
+  const chipPass = document.getElementById("chip-pass");
+  const chipFail = document.getElementById("chip-fail");
+  const chipSkip = document.getElementById("chip-skip");
+  const filterButtons = {
+    ALL: document.getElementById("filter-all"),
+    PASS: document.getElementById("filter-pass"),
+    FAIL: document.getElementById("filter-fail"),
+    SKIP: document.getElementById("filter-skip"),
+  };
+  let filterStatus = "ALL";
+  let searchTerm = "";
+  let onlyChanges = false;
+  let latestData = null;
 
   function statusBadge(status) {
     const lower = status.toLowerCase();
@@ -58,6 +93,16 @@
       return `<span class="badge ${lower}"><span class="status-dot spin"></span>${status}</span>`;
     }
     return `<span class="badge ${lower}">${status}</span>`;
+  }
+
+  function diffBadge(diffStatus) {
+    if (!diffStatus) return "—";
+    const className = diffStatus === "NEW_FAIL"
+      ? "diff-new-fail"
+      : diffStatus === "RESOLVED"
+      ? "diff-resolved"
+      : "diff-regression";
+    return `<span class="badge ${className}">${diffStatus.replace("_", " ")}</span>`;
   }
 
   function formatDuration(ms) {
@@ -85,8 +130,24 @@
   }
 
   function renderChecks(checks) {
+    const passCount = checks.filter(c => c.status === "PASS").length;
+    const failCount = checks.filter(c => c.status === "FAIL").length;
+    const skipCount = checks.filter(c => c.status === "SKIP").length;
+    chipPass.textContent = `PASS: ${passCount}`;
+    chipFail.textContent = `FAIL: ${failCount}`;
+    chipSkip.textContent = `SKIP: ${skipCount}`;
+
     checksBody.innerHTML = "";
-    const ordered = checks.slice().sort((a, b) => a.name.localeCompare(b.name));
+    const filtered = checks.filter((check) => {
+      if (filterStatus !== "ALL" && check.status !== filterStatus) return false;
+      if (onlyChanges && !check.is_changed) return false;
+      if (searchTerm) {
+        const haystack = `${check.name} ${check.message || ""}`.toLowerCase();
+        if (!haystack.includes(searchTerm)) return false;
+      }
+      return true;
+    });
+    const ordered = filtered.slice().sort((a, b) => a.name.localeCompare(b.name));
     ordered.forEach(check => {
       const sqlDetails = check.sql
         ? `<details><summary>SQL</summary><pre>${check.sql}</pre></details>`
@@ -96,6 +157,7 @@
       row.innerHTML = `
         <td>${check.name}</td>
         <td>${statusBadge(check.status)}</td>
+        <td>${diffBadge(check.diff_status)}</td>
         <td>${formatDuration(check.duration_ms)}</td>
         <td>${check.value ?? "—"}</td>
         <td>${check.threshold ?? "—"}</td>
@@ -146,19 +208,52 @@
     stepRunning.className = "badge " + (status === "RUNNING" ? "running" : (status === "SUCCESS" || status === "FAIL" ? "success" : ""));
     stepCompleted.className = "badge " + (status === "SUCCESS" || status === "FAIL" ? "success" : "");
     runMeta.textContent = `Status: ${status} | Started: ${run.started_at || "—"} | Finished: ${run.finished_at || "—"}`;
+    if (run.previous_run_id) {
+      previousRunInfo.innerHTML = `Compared to previous run: <a href="/runs/${run.previous_run_id}">#${run.previous_run_id}</a>`;
+    } else {
+      previousRunInfo.textContent = "No previous run available for comparison.";
+    }
+  }
+
+  function refreshFilterButtons() {
+    Object.entries(filterButtons).forEach(([key, button]) => {
+      button.style.opacity = key === filterStatus ? "1" : "0.7";
+    });
   }
 
   async function poll() {
     const response = await fetch(`/runs/${runId}/events`);
     if (!response.ok) return;
-    const data = await response.json();
-    updateTimeline(data.run);
-    renderChecks(data.checks);
-    if (data.run.status === "RUNNING") {
+    latestData = await response.json();
+    updateTimeline(latestData.run);
+    renderChecks(latestData.checks);
+    if (latestData.run.status === "RUNNING") {
       setTimeout(poll, 1000);
     }
   }
 
+  Object.entries(filterButtons).forEach(([key, button]) => {
+    button.addEventListener("click", () => {
+      filterStatus = key;
+      refreshFilterButtons();
+      if (latestData) {
+        renderChecks(latestData.checks);
+      }
+    });
+  });
+  searchInput.addEventListener("input", () => {
+    searchTerm = searchInput.value.trim().toLowerCase();
+    if (latestData) {
+      renderChecks(latestData.checks);
+    }
+  });
+  onlyChangesToggle.addEventListener("change", () => {
+    onlyChanges = onlyChangesToggle.checked;
+    if (latestData) {
+      renderChecks(latestData.checks);
+    }
+  });
+  refreshFilterButtons();
   poll();
 </script>
 {% endblock %}

@@ -243,6 +243,20 @@ def run_events(run_id: int, db: Session = Depends(get_db)):
         .order_by(CheckResult.created_at.asc())
         .all()
     )
+    previous_run = (
+        db.query(Run)
+        .filter(Run.dataset_id == run.dataset_id, Run.id < run.id)
+        .order_by(Run.id.desc())
+        .first()
+    )
+    previous_results_map: dict[str, CheckResult] = {}
+    if previous_run:
+        previous_results = (
+            db.query(CheckResult)
+            .filter(CheckResult.run_id == previous_run.id)
+            .all()
+        )
+        previous_results_map = {r.check_type: r for r in previous_results}
 
     def _duration_ms(result: CheckResult) -> int | None:
         if result.duration_ms is not None:
@@ -252,30 +266,71 @@ def run_events(run_id: int, db: Session = Depends(get_db)):
             return int(delta.total_seconds() * 1000)
         return None
 
+    def _diff_status(current: CheckResult, previous: CheckResult | None) -> str | None:
+        if previous is None:
+            return "NEW_FAIL" if current.status == "FAIL" else None
+        if current.status == "FAIL" and previous.status != "FAIL":
+            return "NEW_FAIL"
+        if current.status != "FAIL" and previous.status == "FAIL":
+            return "RESOLVED"
+        if current.status == "FAIL" and previous.status == "FAIL":
+            return "REGRESSION"
+        return None
+
+    def _is_changed(current: CheckResult, previous: CheckResult | None, diff_status: str | None) -> bool:
+        if diff_status is not None:
+            return True
+        if previous is None:
+            return True
+        return (
+            current.status != previous.status
+            or (current.value or "") != (previous.value or "")
+            or (current.message or "") != (previous.message or "")
+        )
+
     return {
         "run": {
             "id": run.id,
+            "dataset_id": run.dataset_id,
             "status": run.status,
             "started_at": run.started_at,
             "finished_at": run.finished_at,
+            "previous_run_id": previous_run.id if previous_run else None,
         },
         "checks": [
-            {
-                "name": r.check_type,
-                "status": r.status,
-                "started_at": r.started_at,
-                "finished_at": r.finished_at,
-                "duration_ms": _duration_ms(r),
-                "value": r.value,
-                "threshold": r.threshold,
-                "message": r.message,
-                "sql": r.sql,
-                "hint": json.loads(r.hint_json) if r.hint_json else None,
-                "explain": json.loads(r.explain_json) if r.explain_json else None,
-            }
+            _build_check_payload(r, previous_results_map.get(r.check_type), _duration_ms, _diff_status, _is_changed)
             for r in results
         ],
     }
+
+
+def _build_check_payload(
+    current: CheckResult,
+    previous: CheckResult | None,
+    duration_fn,
+    diff_fn,
+    changed_fn,
+) -> dict:
+    diff_status = diff_fn(current, previous)
+    return {
+        "name": current.check_type,
+        "status": current.status,
+        "started_at": current.started_at,
+        "finished_at": current.finished_at,
+        "duration_ms": duration_fn(current),
+        "value": current.value,
+        "threshold": current.threshold,
+        "message": current.message,
+        "sql": current.sql,
+        "hint": json.loads(current.hint_json) if current.hint_json else None,
+        "explain": json.loads(current.explain_json) if current.explain_json else None,
+        "diff_status": diff_status,
+        "is_changed": changed_fn(current, previous, diff_status),
+        "previous_status": previous.status if previous else None,
+        "previous_value": previous.value if previous else None,
+    }
+
+
 @app.middleware("http")
 async def add_request_id(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())

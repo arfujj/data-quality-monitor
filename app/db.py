@@ -3,16 +3,14 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 
 
-def _default_sqlite_url() -> str:
-    return "sqlite:///./data_quality.db"
-
-
 class Base(DeclarativeBase):
     pass
 
 
 def get_engine():
-    database_url = os.getenv("APP_DATABASE_URL") or os.getenv("DATABASE_URL") or _default_sqlite_url()
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        raise RuntimeError("DATABASE_URL is required for app metadata and source checks")
     connect_args = {}
     if database_url.startswith("sqlite"):
         connect_args = {"check_same_thread": False}

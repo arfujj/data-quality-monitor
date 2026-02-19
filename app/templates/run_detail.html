@@ -51,21 +51,7 @@
         <label><input id="only-changes" type="checkbox" /> Only show changes vs previous run</label>
       </div>
     </div>
-    <table id="checks-table" style="margin-top: var(--space-4);">
-      <thead>
-        <tr>
-          <th>Check</th>
-          <th>Status</th>
-          <th>Diff</th>
-          <th>Duration</th>
-          <th>Value</th>
-          <th>Threshold</th>
-          <th>Message</th>
-          <th>Details</th>
-        </tr>
-      </thead>
-      <tbody id="checks-body"></tbody>
-    </table>
+    <div id="checks-list" class="stack" style="margin-top: var(--space-4);"></div>
   </article>
 </section>
 {% endblock %}
@@ -74,7 +60,7 @@
 <script>
   const runId = {{ run.id }};
   const datasetId = {{ run.dataset_id }};
-  const checksBody = document.getElementById("checks-body");
+  const checksList = document.getElementById("checks-list");
   const stepQueued = document.getElementById("step-queued");
   const stepRunning = document.getElementById("step-running");
   const stepCompleted = document.getElementById("step-completed");
@@ -247,7 +233,7 @@
     chipFail.textContent = `FAIL: ${failCount}`;
     chipSkip.textContent = `SKIP: ${skipCount}`;
 
-    checksBody.innerHTML = "";
+    checksList.innerHTML = "";
     const filtered = checks.filter((check) => {
       if (filterStatus !== "ALL" && check.status !== filterStatus) return false;
       if (onlyChanges && !check.is_changed) return false;
@@ -262,22 +248,30 @@
       const checkSlug = slug(check.name);
       const trendContainerId = `trend-${checkSlug}`;
       const breakdownContainerId = `breakdown-${checkSlug}`;
-      const sqlDetails = check.sql
-        ? `<details><summary>SQL</summary><pre>${check.sql}</pre></details>`
-        : "—";
+      const sqlDetails = check.sql ? `<pre>${check.sql}</pre>` : "<p>—</p>";
       const details = check.status === "FAIL" ? renderHint(check.hint) : "—";
-      const row = document.createElement("tr");
-      row.innerHTML = `
-        <td>${check.name}</td>
-        <td>${statusBadge(check.status)}</td>
-        <td>${diffBadge(check.diff_status)}</td>
-        <td>${formatDuration(check.duration_ms)}</td>
-        <td>${check.value ?? "—"}</td>
-        <td>${check.threshold ?? "—"}</td>
-        <td>${check.message ?? "—"}</td>
-        <td>
-          ${sqlDetails}
-          <div>${details}</div>
+      const item = document.createElement("details");
+      item.className = "card";
+      item.innerHTML = `
+        <summary style="display:flex; justify-content:space-between; align-items:center; cursor:pointer;">
+          <span style="display:flex; gap: var(--space-3); align-items:center;">
+            <strong>${check.name}</strong>
+            ${statusBadge(check.status)}
+            ${diffBadge(check.diff_status)}
+          </span>
+          <span class="meta-value">${formatDuration(check.duration_ms)}</span>
+        </summary>
+        <div style="margin-top: var(--space-3);" class="stack">
+          <div class="meta-row">
+            <span><span class="meta-key">Value:</span> <span class="meta-value">${check.value ?? "—"}</span></span>
+            <span><span class="meta-key">Threshold:</span> <span class="meta-value">${check.threshold ?? "—"}</span></span>
+            <span><span class="meta-key">Message:</span> <span class="meta-value">${check.message ?? "—"}</span></span>
+          </div>
+          <details>
+            <summary>Executed SQL</summary>
+            ${sqlDetails}
+          </details>
+          ${details !== "—" ? `<div><strong>Root-cause hints</strong><div>${details}</div></div>` : ""}
           <details>
             <summary>Charts</summary>
             <div id="${trendContainerId}" class="chart-container">Loading trend...</div>
@@ -314,17 +308,17 @@
               </ul>
             </div>` : ""}
           </details>` : ""}
-        </td>
+        </div>
       `;
-      checksBody.appendChild(row);
+      checksList.appendChild(item);
       renderChartsForCheck(check, trendContainerId, breakdownContainerId);
     });
   }
 
   function updateTimeline(run) {
     const status = run.status;
-    stepQueued.className = "badge success";
-    stepRunning.className = "badge " + (status === "RUNNING" ? "running" : (status === "SUCCESS" || status === "FAIL" ? "success" : ""));
+    stepQueued.className = "badge " + (status === "QUEUED" ? "queued" : "success");
+    stepRunning.className = "badge " + (status === "RUNNING" ? "running" : (status === "SUCCESS" || status === "FAIL" ? "success" : "queued"));
     stepCompleted.className = "badge " + (status === "SUCCESS" || status === "FAIL" ? "success" : "");
     runMeta.textContent = `Status: ${status} | Started: ${run.started_at || "—"} | Finished: ${run.finished_at || "—"}`;
     if (run.previous_run_id) {
@@ -346,7 +340,7 @@
     latestData = await response.json();
     updateTimeline(latestData.run);
     renderChecks(latestData.checks);
-    if (latestData.run.status === "RUNNING") {
+    if (latestData.run.status === "RUNNING" || latestData.run.status === "QUEUED") {
       setTimeout(poll, 1000);
     }
   }

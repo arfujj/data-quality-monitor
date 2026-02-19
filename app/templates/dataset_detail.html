@@ -126,7 +126,7 @@
   if (runButton) {
     runButton.addEventListener("click", async () => {
       runButton.disabled = true;
-      runButton.textContent = "Running...";
+      runButton.textContent = "Queueing...";
       errorBanner.style.display = "none";
       try {
         const response = await fetch("/datasets/{{ dataset.id }}/run-now", {

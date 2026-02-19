@@ -29,8 +29,19 @@ from app.models import Alert, CheckResult, Dataset, Run
 from app.notifier import send_notifications
 
 
-def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) -> Run:
-    run = Run(dataset_id=dataset.id)
+def run_dataset_checks(
+    dataset: Dataset, config: dict[str, Any], db: Session, run: Run | None = None
+) -> Run:
+    if run is None:
+        run = Run(dataset_id=dataset.id, status="QUEUED")
+        db.add(run)
+        db.commit()
+        db.refresh(run)
+
+    run.status = "RUNNING"
+    run.started_at = datetime.utcnow()
+    run.finished_at = None
+    run.error = None
     db.add(run)
     db.commit()
     db.refresh(run)
@@ -106,7 +117,7 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
 
         run.status = "FAIL" if failing_results else "SUCCESS"
     except Exception as exc:  # noqa: BLE001
-        run.status = "FAILED"
+        run.status = "FAIL"
         run.error = str(exc)
     finally:
         run.finished_at = datetime.utcnow()

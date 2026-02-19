@@ -12,6 +12,7 @@ from app.db import Base, ENGINE, SessionLocal, get_db
 import json
 import uuid
 import logging
+import threading
 
 from app.models import Alert, CheckResult, Dataset, Run
 from app.runner import run_dataset_checks
@@ -60,6 +61,18 @@ def _run_all_datasets(config_map: dict[str, dict]) -> None:
             if not cfg:
                 continue
             run_dataset_checks(dataset, cfg, db)
+    finally:
+        db.close()
+
+
+def _run_dataset_in_background(dataset_id: int, run_id: int, config: dict) -> None:
+    db = SessionLocal()
+    try:
+        dataset = db.query(Dataset).filter(Dataset.id == dataset_id).first()
+        run = db.query(Run).filter(Run.id == run_id).first()
+        if dataset is None or run is None:
+            return
+        run_dataset_checks(dataset, config, db, run=run)
     finally:
         db.close()
 
@@ -171,8 +184,15 @@ def run_now(dataset_id: int, db: Session = Depends(get_db)):
     cfg = config_map.get(dataset.name)
     if not cfg:
         raise HTTPException(status_code=400, detail="Dataset config not found")
+    run = Run(dataset_id=dataset.id, status="QUEUED")
+    db.add(run)
+    db.commit()
+    db.refresh(run)
 
-    run = run_dataset_checks(dataset, cfg, db)
+    worker = threading.Thread(
+        target=_run_dataset_in_background, args=(dataset.id, run.id, cfg), daemon=True
+    )
+    worker.start()
     return {"run_id": run.id, "status": run.status}
 
 

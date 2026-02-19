@@ -68,10 +68,12 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
             outcome, sql = _run_single_check(connector, dataset, check, now)
             check_finished_at = datetime.utcnow()
             hint_json = None
+            explain_json = None
             if outcome.status == "FAIL":
                 hint = _build_hint(connector, dataset, check)
                 if hint is not None:
                     hint_json = json.dumps(hint)
+                explain_json = json.dumps(_build_explain_payload(dataset, check, sql))
 
             result.status = outcome.status
             result.message = outcome.message
@@ -79,6 +81,7 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
             result.threshold = outcome.threshold
             result.sql = sql
             result.hint_json = hint_json
+            result.explain_json = explain_json
             result.finished_at = check_finished_at
             result.duration_ms = int((time.monotonic() - check_start) * 1000)
             db.add(result)
@@ -299,4 +302,125 @@ def _build_hint(connector, dataset: Dataset, check: dict[str, Any]) -> dict[str,
         return {"type": "row_count_partitions", "rows": rows}
 
     return None
+
+
+def _build_explain_payload(dataset: Dataset, check: dict[str, Any], sql: str) -> dict[str, Any]:
+    table = dataset.table_name
+    check_type = check["type"]
+    timestamp_col = dataset.timestamp_col or check.get("timestamp_col")
+    column = check.get("column")
+    partition_col = check.get("partition_col") or dataset.partition_col
+    breakdown_col = check.get("breakdown_col")
+    lineage = check.get("lineage", [])
+
+    if check_type == "freshness":
+        threshold = check.get("threshold_minutes")
+        explanation = (
+            f"Freshness failed because the latest {timestamp_col} "
+            f"is older than {threshold} minutes."
+        )
+        likely_causes = [
+            "Upstream ingestion delay or failed pipeline run",
+            "Late-arriving data not yet ingested",
+            "Timezone mismatch or timestamp column drift",
+        ]
+        next_queries = [
+            f"SELECT MAX({timestamp_col}) AS max_ts FROM {table}",
+            f\"\"\"SELECT DATE({timestamp_col}) AS day, COUNT(*) AS rows
+FROM {table}
+GROUP BY DATE({timestamp_col})
+ORDER BY day DESC
+LIMIT 7\"\"\",
+        ]
+        if partition_col:
+            next_queries.append(
+                f\"\"\"SELECT {partition_col} AS partition_value, MAX({timestamp_col}) AS max_ts
+FROM {table}
+GROUP BY {partition_col}
+ORDER BY max_ts ASC
+LIMIT 10\"\"\"
+            )
+    elif check_type == "null_rate":
+        threshold = check.get("threshold")
+        explanation = (
+            f"Null rate failed because {column} exceeds the threshold of {threshold}."
+        )
+        likely_causes = [
+            "Upstream column renamed or dropped",
+            "Schema evolution with missing field mappings",
+            "Bad join or filter dropping keys",
+        ]
+        next_queries = [
+            f\"\"\"SELECT COUNT(*) AS total,
+SUM(CASE WHEN {column} IS NULL THEN 1 ELSE 0 END) AS nulls
+FROM {table}\"\"\",
+            f\"\"\"SELECT {column}, COUNT(*) AS rows
+FROM {table}
+GROUP BY {column}
+ORDER BY rows DESC
+LIMIT 10\"\"\",
+        ]
+        if breakdown_col:
+            next_queries.append(
+                f\"\"\"SELECT {breakdown_col} AS breakdown_value,
+COUNT(*) AS total,
+SUM(CASE WHEN {column} IS NULL THEN 1 ELSE 0 END) AS nulls
+FROM {table}
+GROUP BY {breakdown_col}
+ORDER BY nulls DESC
+LIMIT 10\"\"\"
+            )
+    elif check_type == "uniqueness":
+        threshold = check.get("threshold")
+        explanation = (
+            f"Uniqueness failed because {column} distinct ratio is below {threshold}."
+        )
+        likely_causes = [
+            "Duplicate records in upstream sources",
+            "Improper deduping or late-arriving updates",
+            "Incorrect primary key selection",
+        ]
+        next_queries = [
+            f\"\"\"SELECT COUNT(*) AS total, COUNT(DISTINCT {column}) AS distinct_count
+FROM {table}\"\"\",
+            f\"\"\"SELECT {column}, COUNT(*) AS cnt
+FROM {table}
+GROUP BY {column}
+HAVING COUNT(*) > 1
+ORDER BY cnt DESC
+LIMIT 20\"\"\",
+        ]
+    else:  # row_count_anomaly
+        threshold = check.get("threshold_pct")
+        explanation = (
+            f"Row count anomaly failed because the row count changed beyond {threshold}."
+        )
+        likely_causes = [
+            "Source system outage or partial load",
+            "Backfill or replay causing spikes",
+            "Filters or joins changed upstream",
+        ]
+        next_queries = [
+            f\"\"\"SELECT COUNT(*) AS current_count FROM {table}\"\"\",
+            f\"\"\"SELECT DATE({timestamp_col}) AS day, COUNT(*) AS rows
+FROM {table}
+GROUP BY DATE({timestamp_col})
+ORDER BY day DESC
+LIMIT 14\"\"\",
+        ]
+        if partition_col:
+            next_queries.append(
+                f\"\"\"SELECT {partition_col} AS partition_value, COUNT(*) AS row_count
+FROM {table}
+GROUP BY {partition_col}
+ORDER BY {partition_col} DESC
+LIMIT 10\"\"\"
+            )
+
+    return {
+        "explanation": explanation,
+        "likely_causes": likely_causes,
+        "next_queries": next_queries,
+        "lineage": lineage,
+    }
 LOGGER = logging.getLogger("dqmonitor")

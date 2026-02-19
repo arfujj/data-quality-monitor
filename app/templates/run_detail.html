@@ -100,7 +100,41 @@
         <td>${check.value ?? "—"}</td>
         <td>${check.threshold ?? "—"}</td>
         <td>${check.message ?? "—"}</td>
-        <td>${sqlDetails}<div>${details}</div></td>
+        <td>
+          ${sqlDetails}
+          <div>${details}</div>
+          ${check.status === "FAIL" && check.explain ? `
+          <details>
+            <summary>Explain</summary>
+            <div>
+              <strong>Explanation:</strong> ${check.explain.explanation}
+            </div>
+            <div>
+              <strong>Likely causes:</strong>
+              <ul>
+                ${check.explain.likely_causes.map(cause => `<li>${cause}</li>`).join("")}
+              </ul>
+            </div>
+            <div>
+              <strong>Next queries:</strong>
+              <ul>
+                ${check.explain.next_queries.map((q, idx) => `
+                  <li>
+                    <pre id="query-${check.name}-${idx}">${q}</pre>
+                    <button class="button" type="button" onclick="navigator.clipboard.writeText(document.getElementById('query-${check.name}-${idx}').innerText)">Copy</button>
+                  </li>
+                `).join("")}
+              </ul>
+            </div>
+            ${check.explain.lineage && check.explain.lineage.length ? `
+            <div>
+              <strong>Lineage:</strong>
+              <ul>
+                ${check.explain.lineage.map(l => `<li><a href="${l.url}" target="_blank">${l.name}</a></li>`).join("")}
+              </ul>
+            </div>` : ""}
+          </details>` : ""}
+        </td>
       `;
       checksBody.appendChild(row);
     });

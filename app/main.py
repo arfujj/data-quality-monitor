@@ -223,6 +223,8 @@ def run_detail(run_id: int, request: Request, db: Session = Depends(get_db)):
     for result in check_results:
         if result.hint_json:
             result.hint = json.loads(result.hint_json)
+        if result.explain_json:
+            result.explain = json.loads(result.explain_json)
     return templates.TemplateResponse(
         "run_detail.html",
         {"request": request, "run": run, "check_results": check_results},

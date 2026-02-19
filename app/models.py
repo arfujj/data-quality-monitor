@@ -54,6 +54,7 @@ class CheckResult(Base):
     params_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     sql: Mapped[str | None] = mapped_column(Text, nullable=True)
     hint_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    explain_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)

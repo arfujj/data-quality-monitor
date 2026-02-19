@@ -10,12 +10,16 @@ from sqlalchemy.orm import Session
 
 from app.checks.core import (
     CheckOutcome,
+    evaluate_allowed_values,
     evaluate_freshness,
     evaluate_null_rate,
+    evaluate_range,
     evaluate_row_count_anomaly,
     evaluate_uniqueness,
+    sql_allowed_values_check,
     sql_freshness,
     sql_null_rate,
+    sql_range_check,
     sql_row_count_for_day,
     sql_row_count_baseline,
     sql_uniqueness,
@@ -273,6 +277,31 @@ def _run_single_check(connector, dataset: Dataset, check: dict[str, Any], now: d
         )
         return outcome, sql
 
+    if check_type == "range":
+        column = check["column"]
+        min_value = float(check["min"])
+        max_value = float(check["max"])
+        sql = sql_range_check(table, column, min_value, max_value)
+        row = connector.execute_row(sql)
+        outcome = evaluate_range(
+            int(row.get("outside_count", 0)),
+            int(row.get("total", 0)),
+        )
+        return outcome, sql
+
+    if check_type == "allowed_values":
+        column = check["column"]
+        allowed_values = check.get("allowed_values", [])
+        if not allowed_values:
+            raise ValueError("allowed_values must not be empty")
+        sql = sql_allowed_values_check(table, column, allowed_values)
+        row = connector.execute_row(sql)
+        outcome = evaluate_allowed_values(
+            int(row.get("invalid_count", 0)),
+            int(row.get("total", 0)),
+        )
+        return outcome, sql
+
     raise ValueError(f"Unsupported check type: {check_type}")
 
 
@@ -401,7 +430,7 @@ HAVING COUNT(*) > 1
 ORDER BY cnt DESC
 LIMIT 20""",
         ]
-    else:  # row_count_anomaly
+    elif check_type == "row_count_anomaly":
         threshold = check.get("threshold_pct")
         explanation = (
             f"Row count anomaly failed because the row count changed beyond {threshold}."
@@ -427,6 +456,53 @@ GROUP BY {partition_col}
 ORDER BY {partition_col} DESC
 LIMIT 10"""
             )
+    elif check_type == "range":
+        explanation = (
+            f"Range check failed because some values in {column} are outside [{check.get('min')}, {check.get('max')}]."
+        )
+        likely_causes = [
+            "Spreadsheet data entry errors",
+            "Unit mismatch (e.g., cents vs dollars)",
+            "Unexpected source-system behavior",
+        ]
+        next_queries = [
+            f"""SELECT {column}, COUNT(*) AS cnt
+FROM {table}
+WHERE {column} < {check.get('min')} OR {column} > {check.get('max')}
+GROUP BY {column}
+ORDER BY cnt DESC
+LIMIT 20""",
+            f"""SELECT MIN({column}) AS min_value, MAX({column}) AS max_value
+FROM {table}""",
+        ]
+    elif check_type == "allowed_values":
+        allowed = check.get("allowed_values", [])
+        allowed_clause = ", ".join(
+            "'" + str(value).replace("'", "''") + "'" for value in allowed
+        )
+        explanation = (
+            f"Allowed-values check failed because {column} contains values not in the configured set."
+        )
+        likely_causes = [
+            "Unexpected category values from source",
+            "Spelling or formatting drift in spreadsheet entries",
+            "Outdated allowed-value list",
+        ]
+        next_queries = [
+            f"""SELECT {column}, COUNT(*) AS cnt
+FROM {table}
+WHERE {column} NOT IN ({allowed_clause})
+GROUP BY {column}
+ORDER BY cnt DESC
+LIMIT 20""",
+            f"""SELECT DISTINCT {column}
+FROM {table}
+ORDER BY {column}""",
+        ]
+    else:
+        explanation = f"Check {check_type} failed."
+        likely_causes = ["Unexpected data quality issue"]
+        next_queries = [sql]
 
     return {
         "explanation": explanation,

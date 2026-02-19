@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-header">
+  <h1 class="page-title">Configure Checks</h1>
+  <p class="page-subtitle">Select checks for uploaded table <code>{{ upload.table_name }}</code> and run immediately.</p>
+</section>
+
+<article class="card">
+  <form method="post" action="/uploads/{{ upload.id }}/checks" class="stack">
+    <div>
+      <label for="dataset_name"><strong>Dataset Name</strong></label>
+      <div style="margin-top: var(--space-2);">
+        <input id="dataset_name" name="dataset_name" type="text" value="{{ upload.dataset_name }}" required />
+      </div>
+    </div>
+
+    <section class="grid grid-2">
+      <div class="card" style="box-shadow: var(--shadow-sm);">
+        <h3 class="card-title">Null Rate</h3>
+        <label><input type="checkbox" name="null_rate_enabled" /> Enable</label>
+        <div class="stack" style="margin-top: var(--space-2);">
+          <label>Column
+            <select name="null_rate_column">
+              {% for col in upload.columns %}
+              <option value="{{ col.column }}">{{ col.column }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Threshold
+            <input type="number" step="0.0001" name="null_rate_threshold" value="0.01" />
+          </label>
+        </div>
+      </div>
+
+      <div class="card" style="box-shadow: var(--shadow-sm);">
+        <h3 class="card-title">Uniqueness</h3>
+        <div class="stack">
+          <label>Column
+            <select name="uniqueness_column">
+              <option value="">(disabled)</option>
+              {% for col in upload.columns %}
+              <option value="{{ col.column }}">{{ col.column }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Min unique ratio
+            <input type="number" step="0.0001" name="min_unique_ratio" value="0.999" />
+          </label>
+        </div>
+      </div>
+
+      <div class="card" style="box-shadow: var(--shadow-sm);">
+        <h3 class="card-title">Freshness</h3>
+        <div class="stack">
+          <label>Timestamp column
+            <select name="freshness_column">
+              <option value="">(disabled)</option>
+              {% for col in upload.columns %}
+              <option value="{{ col.column }}">{{ col.column }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Max age (minutes)
+            <input type="number" name="max_age_minutes" value="1440" />
+          </label>
+        </div>
+      </div>
+
+      <div class="card" style="box-shadow: var(--shadow-sm);">
+        <h3 class="card-title">Row Count Anomaly</h3>
+        <label><input type="checkbox" name="row_count_enabled" /> Enable</label>
+        <div class="stack" style="margin-top: var(--space-2);">
+          <label>Lookback days
+            <input type="number" name="lookback_days" value="7" />
+          </label>
+          <label>Max pct change
+            <input type="number" step="0.0001" name="max_pct_change" value="0.3" />
+          </label>
+        </div>
+      </div>
+
+      <div class="card" style="box-shadow: var(--shadow-sm);">
+        <h3 class="card-title">Range Check</h3>
+        <label><input type="checkbox" name="range_enabled" /> Enable</label>
+        <div class="stack" style="margin-top: var(--space-2);">
+          <label>Numeric column
+            <select name="range_column">
+              {% for col in upload.columns %}
+              <option value="{{ col.column }}">{{ col.column }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Min
+            <input type="number" step="any" name="range_min" />
+          </label>
+          <label>Max
+            <input type="number" step="any" name="range_max" />
+          </label>
+        </div>
+      </div>
+
+      <div class="card" style="box-shadow: var(--shadow-sm);">
+        <h3 class="card-title">Allowed Values</h3>
+        <label><input type="checkbox" name="allowed_values_enabled" /> Enable</label>
+        <div class="stack" style="margin-top: var(--space-2);">
+          <label>Column
+            <select name="allowed_values_column">
+              {% for col in upload.columns %}
+              <option value="{{ col.column }}">{{ col.column }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Allowed values (comma-separated)
+            <input type="text" name="allowed_values_list" placeholder="a,b,c" />
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <div class="actions">
+      <button class="button" type="submit">Save config + Run checks</button>
+      <a class="button secondary" href="/uploads/{{ upload.id }}">Cancel</a>
+    </div>
+  </form>
+</article>
+{% endblock %}

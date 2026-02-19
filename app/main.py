@@ -17,7 +17,7 @@ import uuid
 import logging
 import threading
 
-from app.models import Alert, CheckResult, Dataset, Run
+from app.models import Alert, CheckResult, Dataset, DatasetCheckConfig, Run
 from app.runner import run_dataset_checks
 from app.scheduler import SCHEDULER, start_scheduler, stop_scheduler
 from app.upload_utils import (
@@ -107,6 +107,8 @@ def _run_all_datasets(config_map: dict[str, dict]) -> None:
         for dataset in datasets:
             cfg = config_map.get(dataset.name)
             if not cfg:
+                cfg = _get_dataset_runtime_config(db, dataset)
+            if not cfg:
                 continue
             run_dataset_checks(dataset, cfg, db)
     finally:
@@ -123,6 +125,22 @@ def _run_dataset_in_background(dataset_id: int, run_id: int, config: dict) -> No
         run_dataset_checks(dataset, config, db, run=run)
     finally:
         db.close()
+
+
+def _get_dataset_runtime_config(db: Session, dataset: Dataset) -> dict | None:
+    config_map = getattr(app.state, "config_map", {})
+    yaml_cfg = config_map.get(dataset.name)
+    if yaml_cfg:
+        return yaml_cfg
+    cfg_record = (
+        db.query(DatasetCheckConfig).filter(DatasetCheckConfig.dataset_id == dataset.id).first()
+    )
+    if not cfg_record:
+        return None
+    try:
+        return json.loads(cfg_record.config_json)
+    except json.JSONDecodeError:
+        return None
 
 
 @app.on_event("startup")
@@ -308,6 +326,155 @@ def upload_configure(upload_id: int, request: Request):
     )
 
 
+@app.get("/uploads/{upload_id}/checks", response_class=HTMLResponse)
+def upload_checks(upload_id: int, request: Request):
+    upload = get_upload_record(upload_id)
+    if upload is None:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    try:
+        upload["columns"] = json.loads(upload["columns_json"])
+    except json.JSONDecodeError:
+        upload["columns"] = []
+    return templates.TemplateResponse(
+        "upload_checks.html",
+        {"request": request, "upload": upload},
+    )
+
+
+@app.post("/uploads/{upload_id}/checks")
+async def upload_checks_submit(upload_id: int, request: Request, db: Session = Depends(get_db)):
+    upload = get_upload_record(upload_id)
+    if upload is None:
+        raise HTTPException(status_code=404, detail="Upload not found")
+
+    form = await request.form()
+    dataset_name = str(form.get("dataset_name") or upload["dataset_name"]).strip()
+    if not dataset_name:
+        dataset_name = upload["dataset_name"]
+
+    timestamp_col = str(form.get("freshness_column") or "").strip() or None
+    checks: list[dict] = []
+
+    if form.get("null_rate_enabled"):
+        column = str(form.get("null_rate_column") or "").strip()
+        threshold = float(form.get("null_rate_threshold") or 0.01)
+        if column:
+            checks.append({"type": "null_rate", "column": column, "threshold": threshold})
+
+    uniqueness_column = str(form.get("uniqueness_column") or "").strip()
+    uniqueness_threshold = float(form.get("min_unique_ratio") or 0.999)
+    if uniqueness_column:
+        checks.append(
+            {
+                "type": "uniqueness",
+                "column": uniqueness_column,
+                "threshold": uniqueness_threshold,
+            }
+        )
+
+    if timestamp_col:
+        freshness_threshold = int(form.get("max_age_minutes") or 1440)
+        checks.append(
+            {
+                "type": "freshness",
+                "timestamp_col": timestamp_col,
+                "threshold_minutes": freshness_threshold,
+            }
+        )
+
+    if form.get("row_count_enabled"):
+        if not timestamp_col:
+            raise HTTPException(
+                status_code=400,
+                detail="Row count anomaly requires selecting a timestamp column.",
+            )
+        checks.append(
+            {
+                "type": "row_count_anomaly",
+                "timestamp_col": timestamp_col,
+                "baseline_days": int(form.get("lookback_days") or 7),
+                "threshold_pct": float(form.get("max_pct_change") or 0.3),
+            }
+        )
+
+    if form.get("range_enabled"):
+        range_column = str(form.get("range_column") or "").strip()
+        if range_column and form.get("range_min") is not None and form.get("range_max") is not None:
+            checks.append(
+                {
+                    "type": "range",
+                    "column": range_column,
+                    "min": float(form.get("range_min")),
+                    "max": float(form.get("range_max")),
+                }
+            )
+
+    if form.get("allowed_values_enabled"):
+        allowed_column = str(form.get("allowed_values_column") or "").strip()
+        raw_values = str(form.get("allowed_values_list") or "").strip()
+        if allowed_column and raw_values:
+            allowed_values = [value.strip() for value in raw_values.split(",") if value.strip()]
+            checks.append(
+                {
+                    "type": "allowed_values",
+                    "column": allowed_column,
+                    "allowed_values": allowed_values,
+                }
+            )
+
+    if not checks:
+        raise HTTPException(status_code=400, detail="Select at least one check before running.")
+
+    dataset = db.query(Dataset).filter(Dataset.name == dataset_name).first()
+    if dataset is None:
+        dataset = Dataset(
+            name=dataset_name,
+            description=f"Uploaded dataset from {upload['original_filename']}",
+            table_name=upload["table_name"],
+            timestamp_col=timestamp_col,
+        )
+        db.add(dataset)
+        db.commit()
+        db.refresh(dataset)
+    else:
+        dataset.table_name = upload["table_name"]
+        dataset.timestamp_col = timestamp_col
+        db.add(dataset)
+        db.commit()
+        db.refresh(dataset)
+
+    cfg_payload = {
+        "name": dataset_name,
+        "table": upload["table_name"],
+        "timestamp_col": timestamp_col,
+        "checks": checks,
+    }
+    cfg_record = (
+        db.query(DatasetCheckConfig).filter(DatasetCheckConfig.dataset_id == dataset.id).first()
+    )
+    if cfg_record is None:
+        cfg_record = DatasetCheckConfig(
+            dataset_id=dataset.id,
+            config_json=json.dumps(cfg_payload),
+        )
+    else:
+        cfg_record.config_json = json.dumps(cfg_payload)
+        cfg_record.updated_at = datetime.utcnow()
+    db.add(cfg_record)
+    db.commit()
+
+    run = Run(dataset_id=dataset.id, status="QUEUED")
+    db.add(run)
+    db.commit()
+    db.refresh(run)
+
+    worker = threading.Thread(
+        target=_run_dataset_in_background, args=(dataset.id, run.id, cfg_payload), daemon=True
+    )
+    worker.start()
+    return RedirectResponse(url=f"/runs/{run.id}", status_code=303)
+
+
 @app.get("/datasets", response_class=HTMLResponse)
 def datasets_page(request: Request, db: Session = Depends(get_db)):
     datasets = db.query(Dataset).order_by(Dataset.name).all()
@@ -414,8 +581,7 @@ def run_now(dataset_id: int, db: Session = Depends(get_db)):
     if dataset is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
 
-    config_map = app.state.config_map
-    cfg = config_map.get(dataset.name)
+    cfg = _get_dataset_runtime_config(db, dataset)
     if not cfg:
         raise HTTPException(status_code=400, detail="Dataset config not found")
     run = Run(dataset_id=dataset.id, status="QUEUED")

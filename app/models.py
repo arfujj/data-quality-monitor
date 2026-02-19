@@ -23,6 +23,9 @@ class Dataset(Base):
 
     runs: Mapped[list[Run]] = relationship("Run", back_populates="dataset")
     alerts: Mapped[list["Alert"]] = relationship("Alert", back_populates="dataset")
+    check_config: Mapped["DatasetCheckConfig | None"] = relationship(
+        "DatasetCheckConfig", back_populates="dataset", uselist=False
+    )
 
 
 class Run(Base):
@@ -78,3 +81,15 @@ class Alert(Base):
     acked_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     dataset: Mapped[Dataset] = relationship("Dataset", back_populates="alerts")
+
+
+class DatasetCheckConfig(Base):
+    __tablename__ = "dataset_check_configs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    dataset_id: Mapped[int] = mapped_column(ForeignKey("datasets.id"), unique=True, nullable=False)
+    config_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    dataset: Mapped[Dataset] = relationship("Dataset", back_populates="check_config")

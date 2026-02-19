@@ -103,6 +103,42 @@ def evaluate_uniqueness(distinct_count: int, total: int, threshold: float) -> Ch
     )
 
 
+def evaluate_range(outside_count: int, total: int) -> CheckOutcome:
+    if total == 0:
+        return CheckOutcome(
+            status="FAIL",
+            value=None,
+            threshold="0.0",
+            message="No rows available to compute range violations",
+        )
+    outside_ratio = outside_count / total
+    status = "PASS" if outside_ratio == 0 else "FAIL"
+    return CheckOutcome(
+        status=status,
+        value=f"{outside_ratio:.4f}",
+        threshold="0.0",
+        message=f"Rows outside configured range: {outside_count}/{total} ({outside_ratio:.4f})",
+    )
+
+
+def evaluate_allowed_values(invalid_count: int, total: int) -> CheckOutcome:
+    if total == 0:
+        return CheckOutcome(
+            status="FAIL",
+            value=None,
+            threshold="0.0",
+            message="No rows available to compute allowed-values violations",
+        )
+    invalid_ratio = invalid_count / total
+    status = "PASS" if invalid_ratio == 0 else "FAIL"
+    return CheckOutcome(
+        status=status,
+        value=f"{invalid_ratio:.4f}",
+        threshold="0.0",
+        message=f"Rows with values outside allowed set: {invalid_count}/{total} ({invalid_ratio:.4f})",
+    )
+
+
 def sql_freshness(table: str, timestamp_col: str) -> str:
     return (
         f"SELECT MAX({quote_identifier(timestamp_col)}) AS max_ts "
@@ -140,6 +176,25 @@ def sql_uniqueness(table: str, column: str) -> str:
     return (
         "SELECT COUNT(*) AS total, "
         f"COUNT(DISTINCT {quote_identifier(column)}) AS distinct_count "
+        f"FROM {quote_identifier(table)}"
+    )
+
+
+def sql_range_check(table: str, column: str, min_value: float, max_value: float) -> str:
+    return (
+        "SELECT COUNT(*) AS total, "
+        f"SUM(CASE WHEN {quote_identifier(column)} < {min_value} "
+        f"OR {quote_identifier(column)} > {max_value} THEN 1 ELSE 0 END) AS outside_count "
+        f"FROM {quote_identifier(table)}"
+    )
+
+
+def sql_allowed_values_check(table: str, column: str, allowed_values: list[str]) -> str:
+    quoted = ", ".join("'" + value.replace("'", "''") + "'" for value in allowed_values)
+    return (
+        "SELECT COUNT(*) AS total, "
+        f"SUM(CASE WHEN {quote_identifier(column)} NOT IN ({quoted}) "
+        "THEN 1 ELSE 0 END) AS invalid_count "
         f"FROM {quote_identifier(table)}"
     )
 

@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+SQLAlchemy
+psycopg2-binary
+PyYAML
+APScheduler
+Jinja2
+httpx
+pytest
+black
+ruff

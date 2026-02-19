@@ -1,0 +1,17 @@
+datasets:
+  - name: orders
+    description: Order transactions for the storefront
+    table: public.orders
+    timestamp_col: updated_at
+    checks:
+      - type: freshness
+        threshold_minutes: 60
+      - type: row_count_anomaly
+        baseline_days: 7
+        threshold_pct: 0.2
+      - type: null_rate
+        column: customer_id
+        threshold: 0.01
+      - type: uniqueness
+        column: order_id
+        threshold: 0.999

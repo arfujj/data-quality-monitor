@@ -172,6 +172,33 @@
     `;
   }
 
+  function renderMiniTrend(points) {
+    const numericPoints = points.filter(p => typeof p.value === "number");
+    if (!numericPoints.length) {
+      return `<span class="chart-empty">no trend</span>`;
+    }
+    const width = 110;
+    const height = 24;
+    const padding = 2;
+    const values = numericPoints.map(p => p.value);
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const range = max - min || 1;
+    const stepX = (width - 2 * padding) / Math.max(numericPoints.length - 1, 1);
+    const polyline = numericPoints
+      .map((p, i) => {
+        const x = padding + i * stepX;
+        const y = height - padding - ((p.value - min) / range) * (height - 2 * padding);
+        return `${x},${y}`;
+      })
+      .join(" ");
+    return `
+      <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="vertical-align: middle; margin-left: 8px;">
+        <polyline fill="none" stroke="#0b5cab" stroke-width="1.5" points="${polyline}" />
+      </svg>
+    `;
+  }
+
   function renderBreakdownBars(rows) {
     if (!rows || !rows.length) {
       return `<div class="chart-empty">No breakdown data</div>`;
@@ -202,10 +229,41 @@
     `;
   }
 
+  function renderMiniBreakdownBars(rows) {
+    if (!rows || !rows.length) {
+      return `<div class="chart-empty">No top offenders</div>`;
+    }
+    const topRows = rows.slice(0, 5);
+    const width = 280;
+    const barHeight = 14;
+    const gap = 6;
+    const max = Math.max(...topRows.map(r => Number(r.null_rate || 0)), 0.0001);
+    const svgHeight = topRows.length * (barHeight + gap);
+    const bars = topRows.map((row, idx) => {
+      const rate = Number(row.null_rate || 0);
+      const y = idx * (barHeight + gap);
+      const barWidth = Math.max(2, (rate / max) * (width - 130));
+      const label = String(row.breakdown_value ?? "NULL");
+      return `
+        <text x="0" y="${y + 11}" font-size="10">${label}</text>
+        <rect x="120" y="${y + 2}" width="${barWidth}" height="${barHeight - 3}" fill="#b91c1c"></rect>
+        <text x="${120 + barWidth + 4}" y="${y + 11}" font-size="10">${rate.toFixed(3)}</text>
+      `;
+    }).join("");
+    return `
+      <div class="chart-block">
+        <div class="chart-title">Top null-rate offenders</div>
+        <svg width="${width}" height="${svgHeight}" viewBox="0 0 ${width} ${svgHeight}">
+          ${bars}
+        </svg>
+      </div>
+    `;
+  }
+
   async function loadTrend(checkName) {
     const cacheKey = `${datasetId}:${checkName}`;
     if (trendCache[cacheKey]) return trendCache[cacheKey];
-    const response = await fetch(`/datasets/${datasetId}/checks/${checkName}/trend?n=20`);
+    const response = await fetch(`/datasets/${datasetId}/checks/${checkName}/trend?n=10`);
     if (!response.ok) return null;
     const payload = await response.json();
     trendCache[cacheKey] = payload.points || [];
@@ -277,6 +335,7 @@
       const checkSlug = slug(check.name);
       const trendContainerId = `trend-${checkSlug}`;
       const breakdownContainerId = `breakdown-${checkSlug}`;
+      const miniTrendContainerId = `mini-trend-${checkSlug}`;
       const sqlDetails = check.sql ? `<pre>${check.sql}</pre>` : "<p>—</p>";
       const details = check.status === "FAIL" ? renderHint(check.hint) : "—";
       const item = document.createElement("details");
@@ -287,6 +346,7 @@
             <strong>${check.name}</strong>
             ${statusBadge(check.status)}
             ${diffBadge(check.diff_status)}
+            <span id="${miniTrendContainerId}"></span>
           </span>
           <span class="meta-value">${formatDuration(check.duration_ms)}</span>
         </summary>
@@ -301,6 +361,9 @@
             ${sqlDetails}
           </details>
           ${details !== "—" ? `<div><strong>Root-cause hints</strong><div>${details}</div></div>` : ""}
+          ${check.status === "FAIL" && check.hint && check.hint.type === "null_rate_breakdown" ? `
+            <div>${renderMiniBreakdownBars(check.hint.rows || [])}</div>
+          ` : ""}
           <details>
             <summary>Charts</summary>
             <div id="${trendContainerId}" class="chart-container">Loading trend...</div>
@@ -340,6 +403,12 @@
         </div>
       `;
       checksList.appendChild(item);
+      loadTrend(check.name).then((points) => {
+        const miniContainer = document.getElementById(miniTrendContainerId);
+        if (miniContainer) {
+          miniContainer.innerHTML = renderMiniTrend(points || []);
+        }
+      });
       renderChartsForCheck(check, trendContainerId, breakdownContainerId);
     });
   }

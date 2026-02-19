@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h2>Open Alerts</h2>
+  {% if alerts %}
+  <table>
+    <thead>
+      <tr>
+        <th>Dataset</th>
+        <th>Status</th>
+        <th>Signature</th>
+        <th>First Seen</th>
+        <th>Last Seen</th>
+        <th>Run</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for alert, dataset in alerts %}
+      <tr>
+        <td><a href="/datasets/{{ alert.dataset_id }}">{{ dataset.name }}</a></td>
+        <td><span class="badge {{ alert.status.lower() }}">{{ alert.status }}</span></td>
+        <td>{{ alert.failing_checks_signature }}</td>
+        <td>{{ alert.first_seen_at }}</td>
+        <td>{{ alert.last_seen_at }}</td>
+        <td><a href="/runs/{{ alert.run_id_first_seen }}">#{{ alert.run_id_first_seen }}</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No open alerts.</p>
+  {% endif %}
+</div>
+{% endblock %}

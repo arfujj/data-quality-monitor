@@ -7,6 +7,24 @@
   {% if dataset.timestamp_col %}
   <p><strong>Timestamp:</strong> {{ dataset.timestamp_col }}</p>
   {% endif %}
+  <p>
+    <strong>Alert status:</strong>
+    {% if current_alert %}
+      {% set status = current_alert.status.lower() %}
+      <span class="badge {{ status }}">{{ current_alert.status }}</span>
+    {% else %}
+      NONE
+    {% endif %}
+  </p>
+  {% if current_alert and current_alert.status == "OPEN" %}
+    <form method="post" action="/alerts/{{ current_alert.id }}/ack">
+      <label>
+        Acked by (optional):
+        <input type="text" name="acked_by" />
+      </label>
+      <button class="button" type="submit">Acknowledge</button>
+    </form>
+  {% endif %}
 
   <div id="run-error" class="banner error" style="display:none;"></div>
   <button class="button" id="run-now-button" type="button">Run now</button>
@@ -59,7 +77,6 @@
         <th>Message</th>
         <th>Value</th>
         <th>Threshold</th>
-        <th>Alert</th>
         <th>At</th>
         </tr>
       </thead>
@@ -71,21 +88,6 @@
           <td>{{ failure.message }}</td>
           <td>{{ failure.value }}</td>
           <td>{{ failure.threshold }}</td>
-          <td>
-            {% set sent_alerts = failure.alerts | selectattr("status", "equalto", "SENT") | list %}
-            {% if sent_alerts %}
-              <form method="post" action="/alerts/{{ sent_alerts[0].id }}/ack">
-                <button class="button" type="submit">Acknowledge</button>
-              </form>
-            {% else %}
-              {% set acked_alerts = failure.alerts | selectattr("status", "equalto", "ACKED") | list %}
-              {% if acked_alerts %}
-                ACKED
-              {% else %}
-                —
-              {% endif %}
-            {% endif %}
-          </td>
           <td>{{ failure.created_at }}</td>
         </tr>
         {% endfor %}

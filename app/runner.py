@@ -19,8 +19,8 @@ from app.checks.core import (
     sql_uniqueness,
 )
 from app.connectors.postgres import get_postgres_connector_from_env
-from app.models import CheckResult, Dataset, Run
-from app.notifier import send_alerts
+from app.models import Alert, CheckResult, Dataset, Run
+from app.notifier import send_notifications
 
 
 def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) -> Run:
@@ -32,8 +32,6 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
     connector = get_postgres_connector_from_env()
     now = datetime.utcnow()
     failing_results: list[CheckResult] = []
-    previous_status = dataset.latest_status
-    previous_signature = dataset.latest_fail_signature
 
     try:
         for check in config.get("checks", []):
@@ -69,14 +67,7 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
         db.commit()
         db.refresh(run)
 
-    _maybe_send_alerts(
-        db,
-        dataset,
-        run,
-        failing_results,
-        previous_status,
-        previous_signature,
-    )
+    _handle_incident_alerts(db, dataset, run, failing_results)
 
     return run
 
@@ -84,30 +75,73 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
 def _compute_fail_signature(failing_results: list[CheckResult]) -> str | None:
     if not failing_results:
         return None
-    parts = sorted(
-        f"{result.check_type}:{result.params_json}" for result in failing_results
-    )
-    return json.dumps(parts)
+    names = sorted({result.check_type for result in failing_results})
+    return ",".join(names)
 
 
-def _maybe_send_alerts(
+def _handle_incident_alerts(
     db: Session,
     dataset: Dataset,
     run: Run,
     failing_results: list[CheckResult],
-    previous_status: str | None,
-    previous_signature: str | None,
 ) -> None:
+    now = datetime.utcnow()
+
+    if run.status == "SUCCESS":
+        open_alert = (
+            db.query(Alert)
+            .filter(Alert.dataset_id == dataset.id, Alert.status.in_(["OPEN", "ACKED"]))
+            .order_by(Alert.last_seen_at.desc())
+            .first()
+        )
+        if open_alert:
+            open_alert.status = "RESOLVED"
+            open_alert.last_seen_at = now
+            db.add(open_alert)
+            db.commit()
+        return
+
     if run.status != "FAIL":
         return
-    current_signature = _compute_fail_signature(failing_results)
 
-    should_alert = previous_status != "FAIL" or previous_signature != current_signature
-    if not should_alert:
+    signature = _compute_fail_signature(failing_results) or ""
+    current_alert = (
+        db.query(Alert)
+        .filter(Alert.dataset_id == dataset.id, Alert.status.in_(["OPEN", "ACKED"]))
+        .order_by(Alert.last_seen_at.desc())
+        .first()
+    )
+
+    if current_alert is None:
+        alert = Alert(
+            dataset_id=dataset.id,
+            run_id_first_seen=run.id,
+            status="OPEN",
+            failing_checks_signature=signature,
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+        db.add(alert)
+        db.commit()
+        db.refresh(alert)
+        send_notifications(alert, dataset, run, failing_results)
         return
 
-    for result in failing_results:
-        send_alerts(db, dataset, run, result)
+    if current_alert.failing_checks_signature == signature:
+        current_alert.last_seen_at = now
+        db.add(current_alert)
+        db.commit()
+        return
+
+    current_alert.failing_checks_signature = signature
+    current_alert.last_seen_at = now
+    current_alert.status = "OPEN"
+    current_alert.acked_at = None
+    current_alert.acked_by = None
+    db.add(current_alert)
+    db.commit()
+    db.refresh(current_alert)
+    send_notifications(current_alert, dataset, run, failing_results)
 
 
 def _run_single_check(connector, dataset: Dataset, check: dict[str, Any], now: datetime):

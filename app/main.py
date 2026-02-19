@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from datetime import datetime
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
@@ -132,6 +134,12 @@ def dataset_detail(dataset_id: int, request: Request, db: Session = Depends(get_
         .limit(10)
         .all()
     )
+    current_alert = (
+        db.query(Alert)
+        .filter(Alert.dataset_id == dataset_id)
+        .order_by(Alert.last_seen_at.desc())
+        .first()
+    )
     return templates.TemplateResponse(
         "dataset_detail.html",
         {
@@ -140,6 +148,7 @@ def dataset_detail(dataset_id: int, request: Request, db: Session = Depends(get_
             "runs": runs,
             "latest_run": latest_run,
             "failures": failures,
+            "current_alert": current_alert,
         },
     )
 
@@ -160,15 +169,36 @@ def run_now(dataset_id: int, db: Session = Depends(get_db)):
 
 
 @app.post("/alerts/{alert_id}/ack")
-def ack_alert(alert_id: int, request: Request, db: Session = Depends(get_db)):
+def ack_alert(
+    alert_id: int,
+    request: Request,
+    acked_by: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
     alert = db.query(Alert).filter(Alert.id == alert_id).first()
     if alert is None:
         raise HTTPException(status_code=404, detail="Alert not found")
     alert.status = "ACKED"
+    alert.acked_at = datetime.utcnow()
+    alert.acked_by = acked_by
     db.add(alert)
     db.commit()
     redirect_to = request.headers.get("referer", "/datasets")
     return RedirectResponse(url=redirect_to, status_code=303)
+
+
+@app.get("/alerts", response_class=HTMLResponse)
+def alerts_page(request: Request, db: Session = Depends(get_db)):
+    alerts = (
+        db.query(Alert, Dataset)
+        .join(Dataset, Alert.dataset_id == Dataset.id)
+        .filter(Alert.status.in_(["OPEN", "ACKED"]))
+        .order_by(Alert.last_seen_at.desc())
+        .all()
+    )
+    return templates.TemplateResponse(
+        "alerts.html", {"request": request, "alerts": alerts}
+    )
 
 
 @app.get("/runs/{run_id}", response_class=HTMLResponse)

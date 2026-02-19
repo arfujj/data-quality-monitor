@@ -64,6 +64,9 @@ After `make demo-break-flow`:
 - UI is server-rendered with Jinja2 for simplicity.
 
 ## Alerts
-- Alerts are only sent when a dataset transitions from PASS -> FAIL or when the set of failing checks changes.
-- Alerts are stored with status `SENT` or `ACKED`.
+- Alerts behave like incidents: a dataset has a single OPEN/ACKED alert at a time.
+- On FAIL, if no alert exists one is created (OPEN) and notifications are sent.
+- On FAIL with the same failing check signature, the alert is updated (last seen) and no notification is sent.
+- On FAIL with a new signature, the alert is updated and notifications are sent again.
+- On SUCCESS, any OPEN/ACKED alert is marked RESOLVED.
 - Acknowledge alerts from the dataset detail page or via `POST /alerts/{id}/ack`.

@@ -21,6 +21,7 @@ class Dataset(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     runs: Mapped[list[Run]] = relationship("Run", back_populates="dataset")
+    alerts: Mapped[list["Alert"]] = relationship("Alert", back_populates="dataset")
 
 
 class Run(Base):
@@ -54,19 +55,20 @@ class CheckResult(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     run: Mapped[Run] = relationship("Run", back_populates="check_results")
-    alerts: Mapped[list[Alert]] = relationship("Alert", back_populates="check_result")
+    # Alerts are modeled at the dataset level, not per-check.
 
 
 class Alert(Base):
     __tablename__ = "alerts"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    check_result_id: Mapped[int] = mapped_column(
-        ForeignKey("check_results.id"), nullable=False
-    )
-    channel: Mapped[str] = mapped_column(String(50), nullable=False)
-    status: Mapped[str] = mapped_column(String(50), default="SENT")
-    sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dataset_id: Mapped[int] = mapped_column(ForeignKey("datasets.id"), nullable=False)
+    run_id_first_seen: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(50), default="OPEN")
+    failing_checks_signature: Mapped[str] = mapped_column(Text, nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    acked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    acked_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
-    check_result: Mapped[CheckResult] = relationship("CheckResult", back_populates="alerts")
+    dataset: Mapped[Dataset] = relationship("Dataset", back_populates="alerts")

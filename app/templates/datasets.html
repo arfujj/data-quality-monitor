@@ -1,33 +1,25 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="card">
-  <h2>Datasets</h2>
-  <table>
-    <thead>
-      <tr>
-        <th>Name</th>
-        <th>Table</th>
-        <th>Latest Run</th>
-        <th>Status</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for dataset in datasets %}
-      <tr>
-        <td><a href="/datasets/{{ dataset.id }}">{{ dataset.name }}</a></td>
-        <td>{{ dataset.table_name }}</td>
-        <td>{% if latest_runs[dataset.id] %}{{ latest_runs[dataset.id].started_at }}{% else %}—{% endif %}</td>
-        <td>
-          {% if latest_runs[dataset.id] %}
-            {% set status = (dataset.latest_status or latest_runs[dataset.id].status).lower() %}
-            <span class="badge {{ status }}">{{ dataset.latest_status or latest_runs[dataset.id].status }}</span>
-          {% else %}
-            —
-          {% endif %}
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
+<section class="page-header">
+  <h1 class="page-title">Datasets</h1>
+  <p class="page-subtitle">Monitor health, freshness, and quality checks across configured datasets.</p>
+</section>
+
+<section class="dataset-grid">
+  {% for dataset in datasets %}
+  {% set latest = latest_runs[dataset.id] %}
+  {% set status_value = (dataset.latest_status or (latest.status if latest else "UNKNOWN")) %}
+  <article class="card">
+    <h2 class="card-title"><a href="/datasets/{{ dataset.id }}">{{ dataset.name }}</a></h2>
+    <div class="meta-row">
+      <span><span class="meta-key">Table:</span> <span class="meta-value">{{ dataset.table_name }}</span></span>
+      <span><span class="meta-key">Last Run:</span> <span class="meta-value">{{ latest.started_at if latest else "—" }}</span></span>
+    </div>
+    <div style="margin-top: var(--space-4); display:flex; justify-content: space-between; align-items:center;">
+      <span class="badge {{ status_value.lower() }}">{{ status_value }}</span>
+      <a class="button secondary" href="/datasets/{{ dataset.id }}">Open</a>
+    </div>
+  </article>
+  {% endfor %}
+</section>
 {% endblock %}

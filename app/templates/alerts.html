@@ -1,7 +1,12 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="card">
-  <h2>Open Alerts</h2>
+<section class="page-header">
+  <h1 class="page-title">Alerts</h1>
+  <p class="page-subtitle">Open or acknowledged incidents awaiting resolution.</p>
+</section>
+
+<article class="card">
+  <h2 class="card-title">Active Alerts</h2>
   {% if alerts %}
   <table>
     <thead>
@@ -30,5 +35,5 @@
   {% else %}
   <p>No open alerts.</p>
   {% endif %}
-</div>
+</article>
 {% endblock %}

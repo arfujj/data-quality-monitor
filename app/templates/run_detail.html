@@ -1,65 +1,73 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="card">
-  <h2>Run #{{ run.id }}</h2>
-  <p>
-    <strong>Status:</strong>
-    {% set status = run.status.lower() %}
-    <span class="badge {{ status }}">{{ run.status }}</span>
-  </p>
-  <p><strong>Started:</strong> {{ run.started_at }}</p>
-  <p><strong>Finished:</strong> {{ run.finished_at }}</p>
-  <p><a href="/datasets/{{ run.dataset_id }}">Back to dataset</a></p>
-</div>
+<section class="page-header">
+  <h1 class="page-title">Run #{{ run.id }}</h1>
+  <p class="page-subtitle">Live run timeline and check-level diagnostics.</p>
+</section>
 
-<div class="card">
-  <h3>Run Timeline</h3>
-  <div id="timeline" class="card">
-    <p>
-      <span id="step-queued" class="badge queued">Queued</span>
-      →
-      <span id="step-running" class="badge">Running</span>
-      →
-      <span id="step-completed" class="badge">Completed</span>
-    </p>
-    <p id="run-meta"></p>
-  </div>
+<section class="stack">
+  <article class="card">
+    <div class="meta-row">
+      <span><span class="meta-key">Status:</span> <span class="badge {{ run.status.lower() }}">{{ run.status }}</span></span>
+      <span><span class="meta-key">Started:</span> <span class="meta-value">{{ run.started_at }}</span></span>
+      <span><span class="meta-key">Finished:</span> <span class="meta-value">{{ run.finished_at }}</span></span>
+    </div>
+    <div class="actions" style="margin-top: var(--space-4);">
+      <a class="button secondary" href="/datasets/{{ run.dataset_id }}">Back to dataset</a>
+    </div>
+  </article>
 
-  <h3>Checks</h3>
-  <div class="card">
-    <p id="previous-run-info"></p>
-    <p>
-      <span class="badge pass" id="chip-pass">PASS: 0</span>
-      <span class="badge fail" id="chip-fail">FAIL: 0</span>
-      <span class="badge skip" id="chip-skip">SKIP: 0</span>
-    </p>
-    <p>
-      <button class="button" id="filter-all" type="button">All</button>
-      <button class="button" id="filter-pass" type="button">PASS</button>
-      <button class="button" id="filter-fail" type="button">FAIL</button>
-      <button class="button" id="filter-skip" type="button">SKIP</button>
-    </p>
-    <p>
-      <input id="search-checks" type="text" placeholder="Search check name or message" />
-      <label><input id="only-changes" type="checkbox" /> Only show changes vs previous run</label>
-    </p>
-  </div>
-  <table id="checks-table">
-    <thead>
-      <tr>
-        <th>Check</th>
-        <th>Status</th>
-        <th>Diff</th>
-        <th>Duration</th>
-        <th>Value</th>
-        <th>Threshold</th>
-        <th>Message</th>
-        <th>Details</th>
-      </tr>
-    </thead>
-    <tbody id="checks-body"></tbody>
-  </table>
-</div>
+  <article class="card">
+    <h2 class="card-title">Timeline</h2>
+    <div id="timeline" class="card" style="box-shadow: var(--shadow-sm);">
+      <p>
+        <span id="step-queued" class="badge queued">Queued</span>
+        ->
+        <span id="step-running" class="badge">Running</span>
+        ->
+        <span id="step-completed" class="badge">Completed</span>
+      </p>
+      <p id="run-meta"></p>
+    </div>
+  </article>
+
+  <article class="card">
+    <h2 class="card-title">Check Results</h2>
+    <div class="card" style="box-shadow: var(--shadow-sm);">
+      <p id="previous-run-info"></p>
+      <div class="actions">
+        <span class="badge pass" id="chip-pass">PASS: 0</span>
+        <span class="badge fail" id="chip-fail">FAIL: 0</span>
+        <span class="badge skip" id="chip-skip">SKIP: 0</span>
+      </div>
+      <div class="actions" style="margin-top: var(--space-3);">
+        <button class="button secondary" id="filter-all" type="button">All</button>
+        <button class="button secondary" id="filter-pass" type="button">PASS</button>
+        <button class="button secondary" id="filter-fail" type="button">FAIL</button>
+        <button class="button secondary" id="filter-skip" type="button">SKIP</button>
+      </div>
+      <div class="actions" style="margin-top: var(--space-3);">
+        <input id="search-checks" type="text" placeholder="Search check name or message" />
+        <label><input id="only-changes" type="checkbox" /> Only show changes vs previous run</label>
+      </div>
+    </div>
+    <table id="checks-table" style="margin-top: var(--space-4);">
+      <thead>
+        <tr>
+          <th>Check</th>
+          <th>Status</th>
+          <th>Diff</th>
+          <th>Duration</th>
+          <th>Value</th>
+          <th>Threshold</th>
+          <th>Message</th>
+          <th>Details</th>
+        </tr>
+      </thead>
+      <tbody id="checks-body"></tbody>
+    </table>
+  </article>
+</section>
 {% endblock %}
 
 {% block scripts %}

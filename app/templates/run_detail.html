@@ -54,6 +54,9 @@
 
   function statusBadge(status) {
     const lower = status.toLowerCase();
+    if (status === "RUNNING") {
+      return `<span class="badge ${lower}"><span class="status-dot spin"></span>${status}</span>`;
+    }
     return `<span class="badge ${lower}">${status}</span>`;
   }
 

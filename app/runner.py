@@ -54,6 +54,17 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
         for check in config.get("checks", []):
             check_start = time.monotonic()
             check_started_at = datetime.utcnow()
+            result = CheckResult(
+                run_id=run.id,
+                check_type=check["type"],
+                status="RUNNING",
+                params_json=json.dumps(check, sort_keys=True),
+                started_at=check_started_at,
+            )
+            db.add(result)
+            db.commit()
+            db.refresh(result)
+
             outcome, sql = _run_single_check(connector, dataset, check, now)
             check_finished_at = datetime.utcnow()
             hint_json = None
@@ -62,20 +73,14 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
                 if hint is not None:
                     hint_json = json.dumps(hint)
 
-            result = CheckResult(
-                run_id=run.id,
-                check_type=check["type"],
-                status=outcome.status,
-                message=outcome.message,
-                value=outcome.value,
-                threshold=outcome.threshold,
-                params_json=json.dumps(check, sort_keys=True),
-                sql=sql,
-                hint_json=hint_json,
-                started_at=check_started_at,
-                finished_at=check_finished_at,
-                duration_ms=int((time.monotonic() - check_start) * 1000),
-            )
+            result.status = outcome.status
+            result.message = outcome.message
+            result.value = outcome.value
+            result.threshold = outcome.threshold
+            result.sql = sql
+            result.hint_json = hint_json
+            result.finished_at = check_finished_at
+            result.duration_ms = int((time.monotonic() - check_start) * 1000)
             db.add(result)
             db.commit()
             db.refresh(result)

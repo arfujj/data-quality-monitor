@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy.orm import Session
+
+from app.config_loader import load_config_files
+from app.db import Base, ENGINE, SessionLocal, get_db
+from app.models import CheckResult, Dataset, Run
+from app.runner import run_dataset_checks
+from app.scheduler import SCHEDULER, start_scheduler, stop_scheduler
+
+app = FastAPI(title="Data Quality Monitor")
+templates = Jinja2Templates(directory="app/templates")
+
+
+def _load_config_map() -> dict[str, dict]:
+    configs = load_config_files()
+    config_map = {}
+    for dataset_cfg in configs:
+        config_map[dataset_cfg["name"]] = dataset_cfg
+    return config_map
+
+
+def _sync_datasets(db: Session, config_map: dict[str, dict]) -> None:
+    for cfg in config_map.values():
+        dataset = db.query(Dataset).filter(Dataset.name == cfg["name"]).first()
+        if dataset is None:
+            dataset = Dataset(
+                name=cfg["name"],
+                description=cfg.get("description"),
+                table_name=cfg["table"],
+                timestamp_col=cfg.get("timestamp_col"),
+            )
+            db.add(dataset)
+        else:
+            dataset.description = cfg.get("description")
+            dataset.table_name = cfg["table"]
+            dataset.timestamp_col = cfg.get("timestamp_col")
+        db.commit()
+
+
+def _run_all_datasets(config_map: dict[str, dict]) -> None:
+    db = SessionLocal()
+    try:
+        datasets = db.query(Dataset).all()
+        for dataset in datasets:
+            cfg = config_map.get(dataset.name)
+            if not cfg:
+                continue
+            run_dataset_checks(dataset, cfg, db)
+    finally:
+        db.close()
+
+
+@app.on_event("startup")
+def on_startup():
+    Base.metadata.create_all(bind=ENGINE)
+    config_map = _load_config_map()
+    db = SessionLocal()
+    try:
+        _sync_datasets(db, config_map)
+    finally:
+        db.close()
+
+    app.state.config_map = config_map
+
+    if not SCHEDULER.get_jobs():
+        SCHEDULER.add_job(
+            _run_all_datasets,
+            "interval",
+            minutes=15,
+            args=[config_map],
+            id="run_all_datasets",
+            replace_existing=True,
+        )
+    start_scheduler()
+
+
+@app.on_event("shutdown")
+def on_shutdown():
+    stop_scheduler()
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.get("/", response_class=HTMLResponse)
+def root():
+    return RedirectResponse(url="/datasets")
+
+
+@app.get("/datasets", response_class=HTMLResponse)
+def datasets_page(request: Request, db: Session = Depends(get_db)):
+    datasets = db.query(Dataset).order_by(Dataset.name).all()
+    latest_runs = {}
+    for dataset in datasets:
+        latest_runs[dataset.id] = (
+            db.query(Run)
+            .filter(Run.dataset_id == dataset.id)
+            .order_by(Run.started_at.desc())
+            .first()
+        )
+    return templates.TemplateResponse(
+        "datasets.html",
+        {"request": request, "datasets": datasets, "latest_runs": latest_runs},
+    )
+
+
+@app.get("/datasets/{dataset_id}", response_class=HTMLResponse)
+def dataset_detail(dataset_id: int, request: Request, db: Session = Depends(get_db)):
+    dataset = db.query(Dataset).filter(Dataset.id == dataset_id).first()
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+
+    runs = (
+        db.query(Run)
+        .filter(Run.dataset_id == dataset_id)
+        .order_by(Run.started_at.desc())
+        .limit(20)
+        .all()
+    )
+    latest_run = runs[0] if runs else None
+    failures = (
+        db.query(CheckResult)
+        .join(Run)
+        .filter(Run.dataset_id == dataset_id, CheckResult.status == "FAIL")
+        .order_by(CheckResult.created_at.desc())
+        .limit(10)
+        .all()
+    )
+    return templates.TemplateResponse(
+        "dataset_detail.html",
+        {
+            "request": request,
+            "dataset": dataset,
+            "runs": runs,
+            "latest_run": latest_run,
+            "failures": failures,
+        },
+    )
+
+
+@app.post("/datasets/{dataset_id}/run-now")
+def run_now(dataset_id: int, db: Session = Depends(get_db)):
+    dataset = db.query(Dataset).filter(Dataset.id == dataset_id).first()
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+
+    config_map = app.state.config_map
+    cfg = config_map.get(dataset.name)
+    if not cfg:
+        raise HTTPException(status_code=400, detail="Dataset config not found")
+
+    run = run_dataset_checks(dataset, cfg, db)
+    return {"run_id": run.id, "status": run.status}
+
+
+@app.get("/runs/{run_id}", response_class=HTMLResponse)
+def run_detail(run_id: int, request: Request, db: Session = Depends(get_db)):
+    run = db.query(Run).filter(Run.id == run_id).first()
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    check_results = (
+        db.query(CheckResult)
+        .filter(CheckResult.run_id == run_id)
+        .order_by(CheckResult.created_at.asc())
+        .all()
+    )
+    return templates.TemplateResponse(
+        "run_detail.html",
+        {"request": request, "run": run, "check_results": check_results},
+    )

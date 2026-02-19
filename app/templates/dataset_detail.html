@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h2>{{ dataset.name }}</h2>
+  <p>{{ dataset.description or "No description provided" }}</p>
+  <p><strong>Table:</strong> {{ dataset.table_name }}</p>
+  {% if dataset.timestamp_col %}
+  <p><strong>Timestamp:</strong> {{ dataset.timestamp_col }}</p>
+  {% endif %}
+
+  <form method="post" action="/datasets/{{ dataset.id }}/run-now">
+    <button class="button" type="submit">Run now</button>
+  </form>
+</div>
+
+<div class="card">
+  <h3>Latest Run</h3>
+  {% if latest_run %}
+    <p><strong>Status:</strong> {{ latest_run.status }}</p>
+    <p><strong>Started:</strong> {{ latest_run.started_at }}</p>
+    <p><strong>Finished:</strong> {{ latest_run.finished_at }}</p>
+    <p><a href="/runs/{{ latest_run.id }}">View run details</a></p>
+  {% else %}
+    <p>No runs yet.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h3>Recent Runs</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Run</th>
+        <th>Status</th>
+        <th>Started</th>
+        <th>Finished</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for run in runs %}
+      <tr>
+        <td><a href="/runs/{{ run.id }}">#{{ run.id }}</a></td>
+        <td>{{ run.status }}</td>
+        <td>{{ run.started_at }}</td>
+        <td>{{ run.finished_at }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="card">
+  <h3>Recent Failures</h3>
+  {% if failures %}
+    <table>
+      <thead>
+        <tr>
+          <th>Check</th>
+          <th>Message</th>
+          <th>Value</th>
+          <th>Threshold</th>
+          <th>At</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for failure in failures %}
+        <tr>
+          <td>{{ failure.check_type }}</td>
+          <td>{{ failure.message }}</td>
+          <td>{{ failure.value }}</td>
+          <td>{{ failure.threshold }}</td>
+          <td>{{ failure.created_at }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No failures yet.</p>
+  {% endif %}
+</div>
+{% endblock %}

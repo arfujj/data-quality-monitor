@@ -1,0 +1,123 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+
+@dataclass
+class CheckOutcome:
+    status: str
+    value: str | None
+    threshold: str | None
+    message: str
+
+
+def evaluate_freshness(max_ts: datetime | None, threshold_minutes: int, now: datetime) -> CheckOutcome:
+    if max_ts is None:
+        return CheckOutcome(
+            status="FAIL",
+            value=None,
+            threshold=str(threshold_minutes),
+            message="No rows found; max timestamp is NULL",
+        )
+    age_minutes = (now - max_ts).total_seconds() / 60
+    status = "PASS" if age_minutes <= threshold_minutes else "FAIL"
+    return CheckOutcome(
+        status=status,
+        value=f"{age_minutes:.2f}",
+        threshold=str(threshold_minutes),
+        message=f"Freshness age is {age_minutes:.2f} minutes",
+    )
+
+
+def evaluate_row_count_anomaly(
+    current_count: int, baseline_avg: float, threshold_pct: float
+) -> CheckOutcome:
+    if baseline_avg == 0:
+        status = "PASS" if current_count == 0 else "FAIL"
+        return CheckOutcome(
+            status=status,
+            value=str(current_count),
+            threshold=str(threshold_pct),
+            message="Baseline average is 0",
+        )
+    pct_change = abs(current_count - baseline_avg) / baseline_avg
+    status = "PASS" if pct_change <= threshold_pct else "FAIL"
+    return CheckOutcome(
+        status=status,
+        value=f"{pct_change:.4f}",
+        threshold=str(threshold_pct),
+        message=f"Row count change is {pct_change:.4f}",
+    )
+
+
+def evaluate_null_rate(nulls: int, total: int, threshold: float) -> CheckOutcome:
+    if total == 0:
+        return CheckOutcome(
+            status="FAIL",
+            value=None,
+            threshold=str(threshold),
+            message="No rows available to compute null rate",
+        )
+    null_rate = nulls / total
+    status = "PASS" if null_rate <= threshold else "FAIL"
+    return CheckOutcome(
+        status=status,
+        value=f"{null_rate:.4f}",
+        threshold=str(threshold),
+        message=f"Null rate is {null_rate:.4f}",
+    )
+
+
+def evaluate_uniqueness(distinct_count: int, total: int, threshold: float) -> CheckOutcome:
+    if total == 0:
+        return CheckOutcome(
+            status="FAIL",
+            value=None,
+            threshold=str(threshold),
+            message="No rows available to compute uniqueness",
+        )
+    uniqueness = distinct_count / total
+    status = "PASS" if uniqueness >= threshold else "FAIL"
+    return CheckOutcome(
+        status=status,
+        value=f"{uniqueness:.4f}",
+        threshold=str(threshold),
+        message=f"Uniqueness is {uniqueness:.4f}",
+    )
+
+
+def sql_freshness(table: str, timestamp_col: str) -> str:
+    return f"SELECT MAX({timestamp_col}) AS max_ts FROM {table}"
+
+
+def sql_row_count(table: str) -> str:
+    return f"SELECT COUNT(*) AS current_count FROM {table}"
+
+
+def sql_row_count_baseline(table: str, timestamp_col: str, days: int) -> str:
+    return (
+        "SELECT AVG(day_count) AS baseline_avg FROM ("
+        f"SELECT DATE({timestamp_col}) AS day, COUNT(*) AS day_count "
+        f"FROM {table} "
+        f"WHERE {timestamp_col} >= (CURRENT_TIMESTAMP - INTERVAL '{days} days') "
+        f"GROUP BY DATE({timestamp_col})"
+        ") AS daily_counts"
+    )
+
+
+def sql_null_rate(table: str, column: str) -> str:
+    return (
+        "SELECT COUNT(*) AS total, "
+        f"SUM(CASE WHEN {column} IS NULL THEN 1 ELSE 0 END) AS nulls "
+        f"FROM {table}"
+    )
+
+
+def sql_uniqueness(table: str, column: str) -> str:
+    return (
+        "SELECT COUNT(*) AS total, "
+        f"COUNT(DISTINCT {column}) AS distinct_count "
+        f"FROM {table}"
+    )

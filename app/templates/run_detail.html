@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h2>Run #{{ run.id }}</h2>
+  <p><strong>Status:</strong> {{ run.status }}</p>
+  <p><strong>Started:</strong> {{ run.started_at }}</p>
+  <p><strong>Finished:</strong> {{ run.finished_at }}</p>
+</div>
+
+<div class="card">
+  <h3>Checks</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Type</th>
+        <th>Status</th>
+        <th>Value</th>
+        <th>Threshold</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for result in check_results %}
+      <tr>
+        <td>{{ result.check_type }}</td>
+        <td>{{ result.status }}</td>
+        <td>{{ result.value }}</td>
+        <td>{{ result.threshold }}</td>
+      </tr>
+      <tr>
+        <td colspan="4">
+          <strong>Message:</strong> {{ result.message }}<br />
+          <strong>SQL:</strong>
+          <pre>{{ result.sql }}</pre>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

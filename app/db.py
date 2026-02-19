@@ -12,7 +12,7 @@ class Base(DeclarativeBase):
 
 
 def get_engine():
-    database_url = os.getenv("APP_DATABASE_URL", _default_sqlite_url())
+    database_url = os.getenv("APP_DATABASE_URL") or os.getenv("DATABASE_URL") or _default_sqlite_url()
     connect_args = {}
     if database_url.startswith("sqlite"):
         connect_args = {"check_same_thread": False}

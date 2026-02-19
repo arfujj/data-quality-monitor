@@ -11,10 +11,7 @@ A lightweight Data Quality Monitor for analysts. Configure dataset checks in YAM
 ## Environment Variables
 
 Required:
-- `DATABASE_URL` - SQLAlchemy connection string for the source Postgres database.
-
-Optional:
-- `APP_DATABASE_URL` - where the app stores its metadata (defaults to `sqlite:///./data_quality.db`).
+- `DATABASE_URL` - SQLAlchemy connection string for both the source database and app metadata storage. If unset, app metadata falls back to `sqlite:///./data_quality.db`, but checks will fail without a source database.
 - `ALERT_WEBHOOK_URL` - if set, send JSON alerts for failures.
 - `SMTP_HOST`, `SMTP_PORT` (default 587), `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_TO` - email alerts.
 

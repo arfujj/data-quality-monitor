@@ -19,7 +19,6 @@ services:
     build: .
     environment:
       DATABASE_URL: postgresql+psycopg2://dq:dq@db:5432/dqdemo
-      APP_DATABASE_URL: sqlite:///./data_quality.db
     ports:
       - "8000:8000"
     depends_on:

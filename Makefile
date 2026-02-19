@@ -19,3 +19,9 @@ demo-break:
 
 run-now:
 	curl -X POST http://localhost:8000/datasets/1/run-now
+
+down:
+	docker compose down
+
+logs:
+	docker compose logs -f --tail=200

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import os
 import re
 
@@ -30,7 +30,11 @@ from app.upload_metadata import (
     create_upload_record,
     get_upload_record,
     init_upload_metadata_db,
+    list_expired_uploads,
+    list_upload_records,
+    mark_upload_deleted,
 )
+from app.sql_utils import quote_identifier
 
 logging.basicConfig(level=logging.INFO)
 
@@ -70,6 +74,72 @@ def _ingest_dataframe_to_postgres(df, dataset_name: str) -> str:
         method="multi",
     )
     return f"uploads.{table_name}"
+
+
+def _split_schema_table(full_name: str) -> tuple[str, str]:
+    if "." in full_name:
+        schema, table = full_name.split(".", 1)
+        return schema, table
+    return "uploads", full_name
+
+
+def _drop_postgres_upload_table(full_table_name: str) -> None:
+    schema, table = _split_schema_table(full_table_name)
+    engine = _get_source_engine()
+    drop_sql = f"DROP TABLE IF EXISTS {quote_identifier(schema)}.{quote_identifier(table)}"
+    with engine.begin() as conn:
+        conn.execute(text(drop_sql))
+
+
+def _delete_dataset_and_related(db: Session, table_name: str) -> None:
+    dataset = db.query(Dataset).filter(Dataset.table_name == table_name).first()
+    if dataset is None:
+        return
+
+    run_ids = [run.id for run in db.query(Run.id).filter(Run.dataset_id == dataset.id).all()]
+    if run_ids:
+        db.query(CheckResult).filter(CheckResult.run_id.in_(run_ids)).delete(
+            synchronize_session=False
+        )
+        db.query(Run).filter(Run.id.in_(run_ids)).delete(synchronize_session=False)
+
+    db.query(Alert).filter(Alert.dataset_id == dataset.id).delete(synchronize_session=False)
+    db.query(DatasetCheckConfig).filter(DatasetCheckConfig.dataset_id == dataset.id).delete(
+        synchronize_session=False
+    )
+    db.delete(dataset)
+    db.commit()
+
+
+def _delete_upload_resources(upload_id: int, db: Session, reason: str) -> None:
+    upload = get_upload_record(upload_id)
+    if upload is None:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    if upload.get("status") == "DELETED":
+        return
+
+    _drop_postgres_upload_table(upload["table_name"])
+    _delete_dataset_and_related(db, upload["table_name"])
+    mark_upload_deleted(upload_id, reason)
+
+
+def _upload_retention_cleanup() -> None:
+    retention_days = int(os.getenv("UPLOAD_RETENTION_DAYS", "7"))
+    if retention_days <= 0:
+        return
+    cutoff = (datetime.utcnow() - timedelta(days=retention_days)).isoformat()
+    expired = list_expired_uploads(cutoff)
+    if not expired:
+        return
+    db = SessionLocal()
+    try:
+        for upload in expired:
+            try:
+                _delete_upload_resources(upload["id"], db, "retention_cleanup")
+            except Exception:
+                continue
+    finally:
+        db.close()
 
 
 def _load_config_map() -> dict[str, dict]:
@@ -165,6 +235,13 @@ def on_startup():
             id="run_all_datasets",
             replace_existing=True,
         )
+        SCHEDULER.add_job(
+            _upload_retention_cleanup,
+            "interval",
+            days=1,
+            id="upload_retention_cleanup",
+            replace_existing=True,
+        )
     start_scheduler()
 
 
@@ -186,6 +263,18 @@ def root():
 @app.get("/uploads/new", response_class=HTMLResponse)
 def upload_new(request: Request):
     return templates.TemplateResponse("upload_new.html", {"request": request, "error": None})
+
+
+@app.get("/uploads", response_class=HTMLResponse)
+def upload_list(request: Request, status: str = "ACTIVE"):
+    selected_status = status.upper()
+    if selected_status not in {"ACTIVE", "DELETED", "ALL"}:
+        raise HTTPException(status_code=400, detail="Invalid upload status filter")
+    records = list_upload_records(None if selected_status == "ALL" else selected_status)
+    return templates.TemplateResponse(
+        "upload_list.html",
+        {"request": request, "uploads": records, "status": selected_status},
+    )
 
 
 @app.post("/uploads/preview", response_class=HTMLResponse)
@@ -301,7 +390,7 @@ def upload_continue(request: Request, preview_id: str = Form(...)):
 
 
 @app.get("/uploads/{upload_id}", response_class=HTMLResponse)
-def upload_detail(upload_id: int, request: Request):
+def upload_detail(upload_id: int, request: Request, db: Session = Depends(get_db)):
     upload = get_upload_record(upload_id)
     if upload is None:
         raise HTTPException(status_code=404, detail="Upload not found")
@@ -309,9 +398,10 @@ def upload_detail(upload_id: int, request: Request):
         upload["columns"] = json.loads(upload["columns_json"])
     except json.JSONDecodeError:
         upload["columns"] = []
+    dataset = db.query(Dataset).filter(Dataset.table_name == upload["table_name"]).first()
     return templates.TemplateResponse(
         "upload_detail.html",
-        {"request": request, "upload": upload},
+        {"request": request, "upload": upload, "dataset": dataset},
     )
 
 
@@ -320,6 +410,8 @@ def upload_configure(upload_id: int, request: Request):
     upload = get_upload_record(upload_id)
     if upload is None:
         raise HTTPException(status_code=404, detail="Upload not found")
+    if upload.get("status") == "DELETED":
+        raise HTTPException(status_code=400, detail="Upload is deleted")
     return templates.TemplateResponse(
         "upload_configure.html",
         {"request": request, "upload": upload},
@@ -331,6 +423,8 @@ def upload_checks(upload_id: int, request: Request):
     upload = get_upload_record(upload_id)
     if upload is None:
         raise HTTPException(status_code=404, detail="Upload not found")
+    if upload.get("status") == "DELETED":
+        raise HTTPException(status_code=400, detail="Upload is deleted")
     try:
         upload["columns"] = json.loads(upload["columns_json"])
     except json.JSONDecodeError:
@@ -346,6 +440,8 @@ async def upload_checks_submit(upload_id: int, request: Request, db: Session = D
     upload = get_upload_record(upload_id)
     if upload is None:
         raise HTTPException(status_code=404, detail="Upload not found")
+    if upload.get("status") == "DELETED":
+        raise HTTPException(status_code=400, detail="Upload is deleted")
 
     form = await request.form()
     dataset_name = str(form.get("dataset_name") or upload["dataset_name"]).strip()
@@ -473,6 +569,24 @@ async def upload_checks_submit(upload_id: int, request: Request, db: Session = D
     )
     worker.start()
     return RedirectResponse(url=f"/runs/{run.id}", status_code=303)
+
+
+@app.post("/uploads/{upload_id}/delete")
+def delete_upload(upload_id: int, request: Request, db: Session = Depends(get_db)):
+    upload = get_upload_record(upload_id)
+    if upload is None:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    try:
+        _delete_upload_resources(upload_id, db, "user_delete")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not delete upload resources. Check database connectivity and try again.",
+        ) from exc
+    redirect_to = request.headers.get("referer") or "/uploads"
+    return RedirectResponse(url=redirect_to, status_code=303)
 
 
 @app.get("/datasets", response_class=HTMLResponse)

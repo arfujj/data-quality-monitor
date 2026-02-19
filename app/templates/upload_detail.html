@@ -13,10 +13,24 @@
       <span><span class="meta-key">Dataset Name:</span> <span class="meta-value">{{ upload.dataset_name }}</span></span>
       <span><span class="meta-key">Staged Table:</span> <span class="meta-value">{{ upload.table_name }}</span></span>
       <span><span class="meta-key">Rows:</span> <span class="meta-value">{{ upload.row_count }}</span></span>
+      <span><span class="meta-key">Status:</span> <span class="badge {{ upload.status|lower }}">{{ upload.status }}</span></span>
       <span><span class="meta-key">Created At:</span> <span class="meta-value">{{ upload.created_at }}</span></span>
+      {% if upload.deleted_at %}
+      <span><span class="meta-key">Deleted At:</span> <span class="meta-value">{{ upload.deleted_at }}</span></span>
+      {% endif %}
     </div>
     <div class="actions" style="margin-top: var(--space-4);">
+      {% if upload.status != "DELETED" %}
       <a class="button" href="/uploads/{{ upload.id }}/checks">Configure checks</a>
+      {% endif %}
+      {% if dataset %}
+      <a class="button secondary" href="/datasets/{{ dataset.id }}">View dataset</a>
+      {% endif %}
+      {% if upload.status != "DELETED" %}
+      <form method="post" action="/uploads/{{ upload.id }}/delete" onsubmit="return confirm('Delete this upload, staged table, and related runs/checks/alerts?');">
+        <button class="button secondary" type="submit">Delete upload</button>
+      </form>
+      {% endif %}
       <a class="button secondary" href="/uploads/new">New upload</a>
     </div>
   </article>

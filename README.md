@@ -12,6 +12,7 @@ A lightweight Data Quality Monitor for analysts. Configure dataset checks in YAM
 
 Required:
 - `DATABASE_URL` - SQLAlchemy connection string for both the source database and app metadata storage. The app fails fast if this is missing.
+- `UPLOAD_RETENTION_DAYS` - optional, defaults to `7`; daily cleanup removes staged upload tables and marks upload records as deleted after this age.
 - `ALERT_WEBHOOK_URL` - if set, send JSON alerts for failures.
 - `SMTP_HOST`, `SMTP_PORT` (default 587), `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_TO` - email alerts.
 
@@ -62,6 +63,10 @@ After `make demo-break-flow`:
 ## Notes
 - Row count anomaly uses Postgres SQL with `CURRENT_TIMESTAMP - INTERVAL 'N days'`.
 - UI is server-rendered with Jinja2 for simplicity.
+- Upload lifecycle:
+  - `/uploads` lists active/deleted uploads.
+  - Upload detail has a **Delete upload** action that drops the staged Postgres table and removes associated dataset/runs/check_results/alerts/config.
+  - A daily retention job applies the same cleanup for uploads older than `UPLOAD_RETENTION_DAYS`.
 
 ## Alerts
 - Alerts behave like incidents: a dataset has a single OPEN/ACKED alert at a time.

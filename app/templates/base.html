@@ -178,6 +178,11 @@
         color: var(--status-neutral-fg);
         border-color: #cbd5e1;
       }
+      .badge.deleted {
+        background: var(--status-neutral-bg);
+        color: var(--status-neutral-fg);
+        border-color: #cbd5e1;
+      }
       .badge.neutral {
         background: var(--status-neutral-bg);
         color: var(--status-neutral-fg);
@@ -309,7 +314,7 @@
         <div class="nav-links">
           <a class="nav-link {% if request.url.path.startswith('/datasets') or request.url.path == '/' %}active{% endif %}" href="/datasets">Datasets</a>
           <a class="nav-link {% if request.url.path.startswith('/alerts') %}active{% endif %}" href="/alerts">Alerts</a>
-          <a class="nav-link {% if request.url.path.startswith('/uploads') %}active{% endif %}" href="/uploads/new">Uploads</a>
+          <a class="nav-link {% if request.url.path.startswith('/uploads') %}active{% endif %}" href="/uploads">Uploads</a>
         </div>
       </div>
     </nav>

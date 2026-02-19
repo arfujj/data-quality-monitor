@@ -2,11 +2,16 @@
 {% block content %}
 <section class="page-header">
   <h1 class="page-title">Alerts</h1>
-  <p class="page-subtitle">Open or acknowledged incidents awaiting resolution.</p>
+  <p class="page-subtitle">Incident stream with status-based filtering.</p>
 </section>
 
 <article class="card">
-  <h2 class="card-title">Active Alerts</h2>
+  <div class="actions" style="margin-bottom: var(--space-3);">
+    <a class="button {% if status == 'OPEN' %}{% else %}secondary{% endif %}" href="/alerts?status=OPEN">OPEN</a>
+    <a class="button {% if status == 'ACKED' %}{% else %}secondary{% endif %}" href="/alerts?status=ACKED">ACKED</a>
+    <a class="button {% if status == 'RESOLVED' %}{% else %}secondary{% endif %}" href="/alerts?status=RESOLVED">RESOLVED</a>
+  </div>
+  <h2 class="card-title">{{ status }} Alerts</h2>
   {% if alerts %}
   <table>
     <thead>
@@ -33,7 +38,7 @@
     </tbody>
   </table>
   {% else %}
-  <p>No open alerts.</p>
+  <p>No {{ status.lower() }} alerts.</p>
   {% endif %}
 </article>
 {% endblock %}

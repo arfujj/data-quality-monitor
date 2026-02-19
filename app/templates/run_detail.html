@@ -17,6 +17,35 @@
     </div>
   </article>
 
+  {% if incident_alert %}
+  <article class="card">
+    <h2 class="card-title">Incident</h2>
+    <div class="meta-row">
+      <span><span class="meta-key">Status:</span> <span class="badge {{ incident_alert.status.lower() }}">{{ incident_alert.status }}</span></span>
+      <span><span class="meta-key">First Seen:</span> <span class="meta-value">{{ incident_alert.first_seen_at }}</span></span>
+      <span><span class="meta-key">Last Seen:</span> <span class="meta-value">{{ incident_alert.last_seen_at }}</span></span>
+    </div>
+    <div style="margin-top: var(--space-3);">
+      <strong>Failing checks:</strong>
+      {% if incident_checks %}
+      <div class="actions" style="margin-top: var(--space-2);">
+        {% for check_name in incident_checks %}
+        <span class="badge fail">{{ check_name }}</span>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p>None listed.</p>
+      {% endif %}
+    </div>
+    {% if incident_alert.status == "OPEN" %}
+    <form method="post" action="/alerts/{{ incident_alert.id }}/ack" class="actions" style="margin-top: var(--space-3);">
+      <input type="text" name="acked_by" placeholder="Acked by (optional)" />
+      <button class="button secondary" type="submit">Acknowledge</button>
+    </form>
+    {% endif %}
+  </article>
+  {% endif %}
+
   <article class="card">
     <h2 class="card-title">Timeline</h2>
     <div id="timeline" class="card" style="box-shadow: var(--shadow-sm);">

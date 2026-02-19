@@ -161,6 +161,44 @@ def dataset_detail(dataset_id: int, request: Request, db: Session = Depends(get_
         .order_by(Alert.last_seen_at.desc())
         .first()
     )
+    incident_alert = (
+        db.query(Alert)
+        .filter(Alert.dataset_id == dataset_id, Alert.status.in_(["OPEN", "ACKED"]))
+        .order_by(Alert.last_seen_at.desc())
+        .first()
+    )
+    incident_checks = (
+        [name for name in (incident_alert.failing_checks_signature or "").split(",") if name]
+        if incident_alert
+        else []
+    )
+
+    new_fail_checks: list[str] = []
+    resolved_checks: list[str] = []
+    if len(runs) >= 2:
+        latest_checks = (
+            db.query(CheckResult)
+            .filter(CheckResult.run_id == runs[0].id)
+            .all()
+        )
+        previous_checks = (
+            db.query(CheckResult)
+            .filter(CheckResult.run_id == runs[1].id)
+            .all()
+        )
+        latest_map = {check.check_type: check for check in latest_checks}
+        previous_map = {check.check_type: check for check in previous_checks}
+        all_names = sorted(set(latest_map.keys()) | set(previous_map.keys()))
+        for name in all_names:
+            current = latest_map.get(name)
+            prev = previous_map.get(name)
+            current_status = current.status if current else None
+            prev_status = prev.status if prev else None
+            if current_status == "FAIL" and prev_status != "FAIL":
+                new_fail_checks.append(name)
+            if current_status != "FAIL" and prev_status == "FAIL":
+                resolved_checks.append(name)
+
     return templates.TemplateResponse(
         "dataset_detail.html",
         {
@@ -170,6 +208,10 @@ def dataset_detail(dataset_id: int, request: Request, db: Session = Depends(get_
             "latest_run": latest_run,
             "failures": failures,
             "current_alert": current_alert,
+            "incident_alert": incident_alert,
+            "incident_checks": incident_checks,
+            "new_fail_checks": new_fail_checks,
+            "resolved_checks": resolved_checks,
         },
     )
 
@@ -285,16 +327,20 @@ def ack_alert(
 
 
 @app.get("/alerts", response_class=HTMLResponse)
-def alerts_page(request: Request, db: Session = Depends(get_db)):
+def alerts_page(request: Request, status: str = "OPEN", db: Session = Depends(get_db)):
+    allowed_statuses = {"OPEN", "ACKED", "RESOLVED"}
+    selected_status = status.upper()
+    if selected_status not in allowed_statuses:
+        raise HTTPException(status_code=400, detail="Invalid status filter")
     alerts = (
         db.query(Alert, Dataset)
         .join(Dataset, Alert.dataset_id == Dataset.id)
-        .filter(Alert.status.in_(["OPEN", "ACKED"]))
+        .filter(Alert.status == selected_status)
         .order_by(Alert.last_seen_at.desc())
         .all()
     )
     return templates.TemplateResponse(
-        "alerts.html", {"request": request, "alerts": alerts}
+        "alerts.html", {"request": request, "alerts": alerts, "status": selected_status}
     )
 
 
@@ -309,6 +355,17 @@ def run_detail(run_id: int, request: Request, db: Session = Depends(get_db)):
         .order_by(CheckResult.created_at.asc())
         .all()
     )
+    incident_alert = (
+        db.query(Alert)
+        .filter(Alert.dataset_id == run.dataset_id, Alert.status.in_(["OPEN", "ACKED"]))
+        .order_by(Alert.last_seen_at.desc())
+        .first()
+    )
+    incident_checks = (
+        [name for name in (incident_alert.failing_checks_signature or "").split(",") if name]
+        if incident_alert
+        else []
+    )
     for result in check_results:
         if result.hint_json:
             result.hint = json.loads(result.hint_json)
@@ -316,7 +373,13 @@ def run_detail(run_id: int, request: Request, db: Session = Depends(get_db)):
             result.explain = json.loads(result.explain_json)
     return templates.TemplateResponse(
         "run_detail.html",
-        {"request": request, "run": run, "check_results": check_results},
+        {
+            "request": request,
+            "run": run,
+            "check_results": check_results,
+            "incident_alert": incident_alert,
+            "incident_checks": incident_checks,
+        },
     )
 
 

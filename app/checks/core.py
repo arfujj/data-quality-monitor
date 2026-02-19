@@ -35,12 +35,11 @@ def evaluate_row_count_anomaly(
     current_count: int, baseline_avg: float, threshold_pct: float
 ) -> CheckOutcome:
     if baseline_avg == 0:
-        status = "PASS" if current_count == 0 else "FAIL"
         return CheckOutcome(
-            status=status,
+            status="FAIL",
             value=str(current_count),
             threshold=str(threshold_pct),
-            message="Baseline average is 0",
+            message="Baseline average is 0; cannot evaluate row count change",
         )
     pct_change = abs(current_count - baseline_avg) / baseline_avg
     status = "PASS" if pct_change <= threshold_pct else "FAIL"
@@ -92,8 +91,11 @@ def sql_freshness(table: str, timestamp_col: str) -> str:
     return f"SELECT MAX({timestamp_col}) AS max_ts FROM {table}"
 
 
-def sql_row_count(table: str) -> str:
-    return f"SELECT COUNT(*) AS current_count FROM {table}"
+def sql_row_count_for_day(table: str, timestamp_col: str) -> str:
+    return (
+        f"SELECT COUNT(*) AS current_count FROM {table} "
+        f"WHERE DATE({timestamp_col}) = CURRENT_DATE"
+    )
 
 
 def sql_row_count_baseline(table: str, timestamp_col: str, days: int) -> str:

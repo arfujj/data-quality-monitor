@@ -13,3 +13,8 @@ SELECT
   'c_' || LPAD(g::text, 4, '0'),
   NOW() - ((g % 7) * INTERVAL '1 day') - ((g % 24) * INTERVAL '1 hour')
 FROM generate_series(1, 140) AS g;
+
+-- Ensure freshness passes by setting today's rows to a recent timestamp
+UPDATE public.orders
+SET updated_at = NOW() - INTERVAL '5 minutes'
+WHERE DATE(updated_at) = CURRENT_DATE;

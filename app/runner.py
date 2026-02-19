@@ -14,7 +14,7 @@ from app.checks.core import (
     evaluate_uniqueness,
     sql_freshness,
     sql_null_rate,
-    sql_row_count,
+    sql_row_count_for_day,
     sql_row_count_baseline,
     sql_uniqueness,
 )
@@ -31,6 +31,7 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
 
     connector = get_postgres_connector_from_env()
     now = datetime.utcnow()
+    any_fail = False
 
     try:
         for check in config.get("checks", []):
@@ -50,14 +51,18 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
             db.refresh(result)
 
             if outcome.status == "FAIL":
+                any_fail = True
                 send_alerts(db, dataset, run, result)
 
-        run.status = "SUCCESS"
+        run.status = "FAIL" if any_fail else "SUCCESS"
     except Exception as exc:  # noqa: BLE001
         run.status = "FAILED"
         run.error = str(exc)
     finally:
         run.finished_at = datetime.utcnow()
+        dataset.latest_status = run.status
+        dataset.latest_run_id = run.id
+        db.add(dataset)
         db.add(run)
         db.commit()
         db.refresh(run)
@@ -82,7 +87,7 @@ def _run_single_check(connector, dataset: Dataset, check: dict[str, Any], now: d
         timestamp_col = dataset.timestamp_col or check.get("timestamp_col")
         if not timestamp_col:
             raise ValueError("timestamp_col is required for row_count_anomaly checks")
-        sql_current = sql_row_count(table)
+        sql_current = sql_row_count_for_day(table, timestamp_col)
         sql_baseline = sql_row_count_baseline(
             table, timestamp_col, int(check.get("baseline_days", 7))
         )

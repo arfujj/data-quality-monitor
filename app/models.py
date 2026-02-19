@@ -15,6 +15,8 @@ class Dataset(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     table_name: Mapped[str] = mapped_column(String(255), nullable=False)
     timestamp_col: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    latest_status: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    latest_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     runs: Mapped[list[Run]] = relationship("Run", back_populates="dataset")

@@ -19,8 +19,8 @@
         <td>{% if latest_runs[dataset.id] %}{{ latest_runs[dataset.id].started_at }}{% else %}—{% endif %}</td>
         <td>
           {% if latest_runs[dataset.id] %}
-            {% set status = latest_runs[dataset.id].status.lower() %}
-            <span class="badge {{ status }}">{{ latest_runs[dataset.id].status }}</span>
+            {% set status = (dataset.latest_status or latest_runs[dataset.id].status).lower() %}
+            <span class="badge {{ status }}">{{ dataset.latest_status or latest_runs[dataset.id].status }}</span>
           {% else %}
             —
           {% endif %}

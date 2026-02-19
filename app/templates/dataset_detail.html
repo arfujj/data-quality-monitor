@@ -55,16 +55,18 @@
     <table>
       <thead>
         <tr>
-          <th>Check</th>
-          <th>Message</th>
-          <th>Value</th>
-          <th>Threshold</th>
-          <th>At</th>
+        <th>Run</th>
+        <th>Check</th>
+        <th>Message</th>
+        <th>Value</th>
+        <th>Threshold</th>
+        <th>At</th>
         </tr>
       </thead>
       <tbody>
         {% for failure in failures %}
         <tr>
+          <td><a href="/runs/{{ failure.run_id }}">#{{ failure.run_id }}</a></td>
           <td>{{ failure.check_type }}</td>
           <td>{{ failure.message }}</td>
           <td>{{ failure.value }}</td>

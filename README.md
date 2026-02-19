@@ -55,6 +55,7 @@ After `make demo`:
 
 After `make demo-break-flow`:
 - `freshness` FAIL
+- `row_count_anomaly` FAIL
 - `null_rate` FAIL
 - `uniqueness` FAIL
 

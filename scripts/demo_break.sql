@@ -1,10 +1,17 @@
--- Make the dataset stale
-UPDATE public.orders SET updated_at = NOW() - INTERVAL '2 hours';
+-- Make the dataset stale (freshness failure)
+UPDATE public.orders
+SET updated_at = NOW() - INTERVAL '10 days';
 
--- Introduce nulls
-UPDATE public.orders SET customer_id = NULL WHERE order_id IN ('o_1001', 'o_1002');
+-- Delete at least 70% of rows (row_count_anomaly failure)
+DELETE FROM public.orders
+WHERE (SUBSTRING(order_id FROM 3))::int % 10 < 7;
 
--- Duplicate order_id to reduce uniqueness (insert will fail due to PK, so drop constraint)
-ALTER TABLE public.orders DROP CONSTRAINT orders_pkey;
-INSERT INTO public.orders (order_id, customer_id, updated_at)
-VALUES ('o_1001', 'c_dup', NOW() - INTERVAL '5 minutes');
+-- Introduce nulls for >=30% of remaining rows (null_rate failure)
+UPDATE public.orders
+SET customer_id = NULL
+WHERE (SUBSTRING(order_id FROM 3))::int % 10 < 3;
+
+-- Duplicate order_id values (uniqueness failure)
+UPDATE public.orders
+SET order_id = 'o_dup'
+WHERE (SUBSTRING(order_id FROM 3))::int % 5 = 0;

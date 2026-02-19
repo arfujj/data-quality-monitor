@@ -20,7 +20,10 @@
       .card { background: #fff; padding: 16px; border-radius: 12px; margin-bottom: 16px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08); }
       .button { display: inline-block; padding: 8px 12px; border-radius: 8px; background: #0b5cab; color: #fff; border: none; }
       .button:hover { background: #0a4b8c; }
+      .button:disabled { opacity: 0.6; cursor: not-allowed; }
       pre { white-space: pre-wrap; background: #f1f5f9; padding: 12px; border-radius: 8px; }
+      .banner { padding: 12px; border-radius: 8px; margin-bottom: 12px; }
+      .banner.error { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
     </style>
   </head>
   <body>
@@ -28,5 +31,6 @@
       <h1><a href="/datasets">Data Quality Monitor</a></h1>
     </header>
     {% block content %}{% endblock %}
+    {% block scripts %}{% endblock %}
   </body>
 </html>

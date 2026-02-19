@@ -2,9 +2,14 @@
 {% block content %}
 <div class="card">
   <h2>Run #{{ run.id }}</h2>
-  <p><strong>Status:</strong> {{ run.status }}</p>
+  <p>
+    <strong>Status:</strong>
+    {% set status = run.status.lower() %}
+    <span class="badge {{ status }}">{{ run.status }}</span>
+  </p>
   <p><strong>Started:</strong> {{ run.started_at }}</p>
   <p><strong>Finished:</strong> {{ run.finished_at }}</p>
+  <p><a href="/datasets/{{ run.dataset_id }}">Back to dataset</a></p>
 </div>
 
 <div class="card">
@@ -12,10 +17,12 @@
   <table>
     <thead>
       <tr>
-        <th>Type</th>
+        <th>Check</th>
         <th>Status</th>
         <th>Value</th>
         <th>Threshold</th>
+        <th>Message</th>
+        <th>Executed SQL</th>
       </tr>
     </thead>
     <tbody>
@@ -25,12 +32,16 @@
         <td>{{ result.status }}</td>
         <td>{{ result.value }}</td>
         <td>{{ result.threshold }}</td>
-      </tr>
-      <tr>
-        <td colspan="4">
-          <strong>Message:</strong> {{ result.message }}<br />
-          <strong>SQL:</strong>
-          <pre>{{ result.sql }}</pre>
+        <td>{{ result.message }}</td>
+        <td>
+          {% if result.sql %}
+          <details>
+            <summary>Show SQL</summary>
+            <pre>{{ result.sql }}</pre>
+          </details>
+          {% else %}
+          —
+          {% endif %}
         </td>
       </tr>
       {% endfor %}

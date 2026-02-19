@@ -8,9 +8,8 @@
   <p><strong>Timestamp:</strong> {{ dataset.timestamp_col }}</p>
   {% endif %}
 
-  <form method="post" action="/datasets/{{ dataset.id }}/run-now">
-    <button class="button" type="submit">Run now</button>
-  </form>
+  <div id="run-error" class="banner error" style="display:none;"></div>
+  <button class="button" id="run-now-button" type="button">Run now</button>
 </div>
 
 <div class="card">
@@ -96,4 +95,36 @@
     <p>No failures yet.</p>
   {% endif %}
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const runButton = document.getElementById("run-now-button");
+  const errorBanner = document.getElementById("run-error");
+  if (runButton) {
+    runButton.addEventListener("click", async () => {
+      runButton.disabled = true;
+      runButton.textContent = "Running…";
+      errorBanner.style.display = "none";
+      try {
+        const response = await fetch("/datasets/{{ dataset.id }}/run-now", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" }
+        });
+        if (!response.ok) {
+          const payload = await response.json().catch(() => ({}));
+          const message = payload.detail || "Run failed";
+          throw new Error(message);
+        }
+        const data = await response.json();
+        window.location.href = `/runs/${data.run_id}`;
+      } catch (err) {
+        errorBanner.textContent = err.message || "Run failed";
+        errorBanner.style.display = "block";
+        runButton.disabled = false;
+        runButton.textContent = "Run now";
+      }
+    });
+  }
+</script>
 {% endblock %}

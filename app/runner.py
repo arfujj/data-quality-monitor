@@ -17,6 +17,10 @@ from app.checks.core import (
     sql_row_count_for_day,
     sql_row_count_baseline,
     sql_uniqueness,
+    sql_freshness_by_partition,
+    sql_null_rate_by_breakdown,
+    sql_row_count_by_partition,
+    validate_identifier,
 )
 from app.connectors.postgres import get_postgres_connector_from_env
 from app.models import Alert, CheckResult, Dataset, Run
@@ -36,6 +40,12 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
     try:
         for check in config.get("checks", []):
             outcome, sql = _run_single_check(connector, dataset, check, now)
+            hint_json = None
+            if outcome.status == "FAIL":
+                hint = _build_hint(connector, dataset, check)
+                if hint is not None:
+                    hint_json = json.dumps(hint)
+
             result = CheckResult(
                 run_id=run.id,
                 check_type=check["type"],
@@ -45,6 +55,7 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
                 threshold=outcome.threshold,
                 params_json=json.dumps(check, sort_keys=True),
                 sql=sql,
+                hint_json=hint_json,
             )
             db.add(result)
             db.commit()
@@ -199,3 +210,42 @@ def _run_single_check(connector, dataset: Dataset, check: dict[str, Any], now: d
         return outcome, sql
 
     raise ValueError(f"Unsupported check type: {check_type}")
+
+
+def _build_hint(connector, dataset: Dataset, check: dict[str, Any]) -> dict[str, Any] | None:
+    table = validate_identifier(dataset.table_name)
+    check_type = check["type"]
+    partition_col = check.get("partition_col") or dataset.partition_col
+
+    if check_type == "freshness":
+        if not partition_col:
+            return None
+        partition_col = validate_identifier(partition_col)
+        timestamp_col_raw = dataset.timestamp_col or check.get("timestamp_col")
+        if not timestamp_col_raw:
+            return None
+        timestamp_col = validate_identifier(timestamp_col_raw)
+        sql = sql_freshness_by_partition(table, timestamp_col, partition_col)
+        rows = connector.execute_rows(sql)
+        return {"type": "freshness_partitions", "rows": rows}
+
+    if check_type == "null_rate":
+        breakdown_col = check.get("breakdown_col")
+        if not breakdown_col:
+            return None
+        breakdown_col = validate_identifier(breakdown_col)
+        column = validate_identifier(check["column"])
+        sql = sql_null_rate_by_breakdown(table, column, breakdown_col)
+        rows = connector.execute_rows(sql)
+        return {"type": "null_rate_breakdown", "rows": rows}
+
+    if check_type == "row_count_anomaly":
+        if not partition_col:
+            return None
+        partition_col = validate_identifier(partition_col)
+        limit = int(check.get("baseline_days", 7))
+        sql = sql_row_count_by_partition(table, partition_col, limit)
+        rows = connector.execute_rows(sql)
+        return {"type": "row_count_partitions", "rows": rows}
+
+    return None

@@ -25,6 +25,7 @@
         <th>Threshold</th>
         <th>Message</th>
         <th>Executed SQL</th>
+        <th>Details</th>
       </tr>
     </thead>
     <tbody>
@@ -41,6 +42,54 @@
           <details>
             <summary>Show SQL</summary>
             <pre>{{ result.sql }}</pre>
+          </details>
+          {% else %}
+          —
+          {% endif %}
+        </td>
+        <td>
+          {% if result.status == "FAIL" and result.hint %}
+          <details>
+            <summary>Show details</summary>
+            {% if result.hint.type == "freshness_partitions" %}
+              <table>
+                <thead>
+                  <tr><th>Partition</th><th>Max Timestamp</th></tr>
+                </thead>
+                <tbody>
+                  {% for row in result.hint.rows %}
+                  <tr><td>{{ row.partition_value }}</td><td>{{ row.max_ts }}</td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            {% elif result.hint.type == "null_rate_breakdown" %}
+              <table>
+                <thead>
+                  <tr><th>Breakdown</th><th>Null Rate</th><th>Nulls</th><th>Total</th></tr>
+                </thead>
+                <tbody>
+                  {% for row in result.hint.rows %}
+                  <tr>
+                    <td>{{ row.breakdown_value }}</td>
+                    <td>{{ row.null_rate }}</td>
+                    <td>{{ row.nulls }}</td>
+                    <td>{{ row.total }}</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            {% elif result.hint.type == "row_count_partitions" %}
+              <table>
+                <thead>
+                  <tr><th>Partition</th><th>Row Count</th></tr>
+                </thead>
+                <tbody>
+                  {% for row in result.hint.rows %}
+                  <tr><td>{{ row.partition_value }}</td><td>{{ row.row_count }}</td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            {% endif %}
           </details>
           {% else %}
           —

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from datetime import datetime
 from typing import Any
 
@@ -14,6 +15,15 @@ class CheckOutcome:
 
 
 CHECK_STATUSES = {"PASS", "FAIL", "SKIP", "WARN"}
+
+
+IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_\\.]*$")
+
+
+def validate_identifier(name: str) -> str:
+    if not IDENTIFIER_RE.match(name):
+        raise ValueError(f"Invalid identifier: {name}")
+    return name
 
 
 def evaluate_freshness(max_ts: datetime | None, threshold_minutes: int, now: datetime) -> CheckOutcome:
@@ -136,4 +146,41 @@ def sql_uniqueness(table: str, column: str) -> str:
         "SELECT COUNT(*) AS total, "
         f"COUNT(DISTINCT {column}) AS distinct_count "
         f"FROM {table}"
+    )
+
+
+def sql_freshness_by_partition(table: str, timestamp_col: str, partition_col: str) -> str:
+    return (
+        f"SELECT {partition_col} AS partition_value, "
+        f"MAX({timestamp_col}) AS max_ts "
+        f"FROM {table} "
+        f"GROUP BY {partition_col} "
+        f"ORDER BY max_ts ASC "
+        "LIMIT 5"
+    )
+
+
+def sql_null_rate_by_breakdown(table: str, column: str, breakdown_col: str) -> str:
+    return (
+        f"SELECT {breakdown_col} AS breakdown_value, "
+        "COUNT(*) AS total, "
+        f"SUM(CASE WHEN {column} IS NULL THEN 1 ELSE 0 END) AS nulls, "
+        f"CASE WHEN COUNT(*) = 0 THEN 0 "
+        f"ELSE SUM(CASE WHEN {column} IS NULL THEN 1 ELSE 0 END)::float / COUNT(*) END "
+        "AS null_rate "
+        f"FROM {table} "
+        f"GROUP BY {breakdown_col} "
+        "ORDER BY null_rate DESC, total DESC "
+        "LIMIT 5"
+    )
+
+
+def sql_row_count_by_partition(table: str, partition_col: str, limit: int) -> str:
+    return (
+        f"SELECT {partition_col} AS partition_value, "
+        "COUNT(*) AS row_count "
+        f"FROM {table} "
+        f"GROUP BY {partition_col} "
+        f"ORDER BY {partition_col} DESC "
+        f"LIMIT {limit}"
     )

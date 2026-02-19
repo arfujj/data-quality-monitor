@@ -15,6 +15,7 @@ class Dataset(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     table_name: Mapped[str] = mapped_column(String(255), nullable=False)
     timestamp_col: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    partition_col: Mapped[str | None] = mapped_column(String(255), nullable=True)
     latest_status: Mapped[str | None] = mapped_column(String(50), nullable=True)
     latest_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     latest_fail_signature: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -52,6 +53,7 @@ class CheckResult(Base):
     threshold: Mapped[str | None] = mapped_column(String(100), nullable=True)
     params_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     sql: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hint_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     run: Mapped[Run] = relationship("Run", back_populates="check_results")

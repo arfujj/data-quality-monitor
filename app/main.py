@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.config_loader import load_config_files
 from app.db import Base, ENGINE, SessionLocal, get_db
+import json
+
 from app.models import Alert, CheckResult, Dataset, Run
 from app.runner import run_dataset_checks
 from app.scheduler import SCHEDULER, start_scheduler, stop_scheduler
@@ -34,12 +36,14 @@ def _sync_datasets(db: Session, config_map: dict[str, dict]) -> None:
                 description=cfg.get("description"),
                 table_name=cfg["table"],
                 timestamp_col=cfg.get("timestamp_col"),
+                partition_col=cfg.get("partition_col"),
             )
             db.add(dataset)
         else:
             dataset.description = cfg.get("description")
             dataset.table_name = cfg["table"]
             dataset.timestamp_col = cfg.get("timestamp_col")
+            dataset.partition_col = cfg.get("partition_col")
         db.commit()
 
 
@@ -212,6 +216,9 @@ def run_detail(run_id: int, request: Request, db: Session = Depends(get_db)):
         .order_by(CheckResult.created_at.asc())
         .all()
     )
+    for result in check_results:
+        if result.hint_json:
+            result.hint = json.loads(result.hint_json)
     return templates.TemplateResponse(
         "run_detail.html",
         {"request": request, "run": run, "check_results": check_results},

@@ -25,6 +25,11 @@ class PostgresConnector(BaseConnector):
                 return {}
             return dict(row._mapping)
 
+    def execute_rows(self, sql: str) -> list[dict[str, Any]]:
+        with self.engine.connect() as conn:
+            result = conn.execute(text(sql))
+            return [dict(row) for row in result.mappings().all()]
+
 
 def get_postgres_connector_from_env() -> PostgresConnector:
     database_url = os.getenv("DATABASE_URL")

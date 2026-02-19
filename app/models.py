@@ -17,6 +17,7 @@ class Dataset(Base):
     timestamp_col: Mapped[str | None] = mapped_column(String(255), nullable=True)
     latest_status: Mapped[str | None] = mapped_column(String(50), nullable=True)
     latest_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    latest_fail_signature: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     runs: Mapped[list[Run]] = relationship("Run", back_populates="dataset")
@@ -64,7 +65,7 @@ class Alert(Base):
         ForeignKey("check_results.id"), nullable=False
     )
     channel: Mapped[str] = mapped_column(String(50), nullable=False)
-    status: Mapped[str] = mapped_column(String(50), default="PENDING")
+    status: Mapped[str] = mapped_column(String(50), default="SENT")
     sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 

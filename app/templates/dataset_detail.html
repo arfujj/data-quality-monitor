@@ -60,6 +60,7 @@
         <th>Message</th>
         <th>Value</th>
         <th>Threshold</th>
+        <th>Alert</th>
         <th>At</th>
         </tr>
       </thead>
@@ -71,6 +72,21 @@
           <td>{{ failure.message }}</td>
           <td>{{ failure.value }}</td>
           <td>{{ failure.threshold }}</td>
+          <td>
+            {% set sent_alerts = failure.alerts | selectattr("status", "equalto", "SENT") | list %}
+            {% if sent_alerts %}
+              <form method="post" action="/alerts/{{ sent_alerts[0].id }}/ack">
+                <button class="button" type="submit">Acknowledge</button>
+              </form>
+            {% else %}
+              {% set acked_alerts = failure.alerts | selectattr("status", "equalto", "ACKED") | list %}
+              {% if acked_alerts %}
+                ACKED
+              {% else %}
+                —
+              {% endif %}
+            {% endif %}
+          </td>
           <td>{{ failure.created_at }}</td>
         </tr>
         {% endfor %}

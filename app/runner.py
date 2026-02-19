@@ -31,7 +31,9 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
 
     connector = get_postgres_connector_from_env()
     now = datetime.utcnow()
-    any_fail = False
+    failing_results: list[CheckResult] = []
+    previous_status = dataset.latest_status
+    previous_signature = dataset.latest_fail_signature
 
     try:
         for check in config.get("checks", []):
@@ -43,7 +45,7 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
                 message=outcome.message,
                 value=outcome.value,
                 threshold=outcome.threshold,
-                params_json=json.dumps(check),
+                params_json=json.dumps(check, sort_keys=True),
                 sql=sql,
             )
             db.add(result)
@@ -51,10 +53,9 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
             db.refresh(result)
 
             if outcome.status == "FAIL":
-                any_fail = True
-                send_alerts(db, dataset, run, result)
+                failing_results.append(result)
 
-        run.status = "FAIL" if any_fail else "SUCCESS"
+        run.status = "FAIL" if failing_results else "SUCCESS"
     except Exception as exc:  # noqa: BLE001
         run.status = "FAILED"
         run.error = str(exc)
@@ -62,12 +63,51 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
         run.finished_at = datetime.utcnow()
         dataset.latest_status = run.status
         dataset.latest_run_id = run.id
+        dataset.latest_fail_signature = _compute_fail_signature(failing_results)
         db.add(dataset)
         db.add(run)
         db.commit()
         db.refresh(run)
 
+    _maybe_send_alerts(
+        db,
+        dataset,
+        run,
+        failing_results,
+        previous_status,
+        previous_signature,
+    )
+
     return run
+
+
+def _compute_fail_signature(failing_results: list[CheckResult]) -> str | None:
+    if not failing_results:
+        return None
+    parts = sorted(
+        f"{result.check_type}:{result.params_json}" for result in failing_results
+    )
+    return json.dumps(parts)
+
+
+def _maybe_send_alerts(
+    db: Session,
+    dataset: Dataset,
+    run: Run,
+    failing_results: list[CheckResult],
+    previous_status: str | None,
+    previous_signature: str | None,
+) -> None:
+    if run.status != "FAIL":
+        return
+    current_signature = _compute_fail_signature(failing_results)
+
+    should_alert = previous_status != "FAIL" or previous_signature != current_signature
+    if not should_alert:
+        return
+
+    for result in failing_results:
+        send_alerts(db, dataset, run, result)
 
 
 def _run_single_check(connector, dataset: Dataset, check: dict[str, Any], now: datetime):

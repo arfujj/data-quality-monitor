@@ -62,3 +62,8 @@ After `make demo-break-flow`:
 ## Notes
 - Row count anomaly uses Postgres SQL with `CURRENT_TIMESTAMP - INTERVAL 'N days'`.
 - UI is server-rendered with Jinja2 for simplicity.
+
+## Alerts
+- Alerts are only sent when a dataset transitions from PASS -> FAIL or when the set of failing checks changes.
+- Alerts are stored with status `SENT` or `ACKED`.
+- Acknowledge alerts from the dataset detail page or via `POST /alerts/{id}/ack`.

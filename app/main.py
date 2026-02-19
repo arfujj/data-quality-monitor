@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.config_loader import load_config_files
 from app.db import Base, ENGINE, SessionLocal, get_db
-from app.models import CheckResult, Dataset, Run
+from app.models import Alert, CheckResult, Dataset, Run
 from app.runner import run_dataset_checks
 from app.scheduler import SCHEDULER, start_scheduler, stop_scheduler
 
@@ -157,6 +157,18 @@ def run_now(dataset_id: int, db: Session = Depends(get_db)):
 
     run = run_dataset_checks(dataset, cfg, db)
     return {"run_id": run.id, "status": run.status}
+
+
+@app.post("/alerts/{alert_id}/ack")
+def ack_alert(alert_id: int, request: Request, db: Session = Depends(get_db)):
+    alert = db.query(Alert).filter(Alert.id == alert_id).first()
+    if alert is None:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    alert.status = "ACKED"
+    db.add(alert)
+    db.commit()
+    redirect_to = request.headers.get("referer", "/datasets")
+    return RedirectResponse(url=redirect_to, status_code=303)
 
 
 @app.get("/runs/{run_id}", response_class=HTMLResponse)

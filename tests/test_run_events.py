@@ -163,3 +163,67 @@ def test_run_events_diff_vs_previous_run():
     assert checks["uniqueness"]["diff_status"] == "NEW_FAIL"
 
     app.dependency_overrides = {}
+
+
+def test_check_trend_and_breakdown_endpoints():
+    TestingSessionLocal = _setup_db()
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides = {get_db: override_get_db}
+
+    db = TestingSessionLocal()
+    dataset = Dataset(name="orders", table_name="public.orders")
+    db.add(dataset)
+    db.commit()
+    db.refresh(dataset)
+
+    run = Run(dataset_id=dataset.id, status="FAIL", started_at=datetime.utcnow())
+    db.add(run)
+    db.commit()
+    db.refresh(run)
+
+    db.add(
+        CheckResult(
+            run_id=run.id,
+            check_type="freshness",
+            status="FAIL",
+            value="12.5",
+            message="late",
+            started_at=datetime.utcnow(),
+            finished_at=datetime.utcnow() + timedelta(seconds=1),
+            duration_ms=1000,
+        )
+    )
+    db.add(
+        CheckResult(
+            run_id=run.id,
+            check_type="null_rate",
+            status="FAIL",
+            value="0.12",
+            message="null spike",
+            hint_json='{"type":"null_rate_breakdown","rows":[{"breakdown_value":"US","null_rate":0.2,"nulls":20,"total":100}]}',
+            started_at=datetime.utcnow(),
+            finished_at=datetime.utcnow() + timedelta(seconds=1),
+            duration_ms=1000,
+        )
+    )
+    db.commit()
+
+    client = TestClient(app)
+    trend_res = client.get(f"/datasets/{dataset.id}/checks/freshness/trend?n=5")
+    assert trend_res.status_code == 200
+    trend_payload = trend_res.json()
+    assert trend_payload["points"][0]["value"] == 12.5
+
+    breakdown_res = client.get(f"/datasets/{dataset.id}/checks/null_rate/breakdown?n=5")
+    assert breakdown_res.status_code == 200
+    breakdown_payload = breakdown_res.json()
+    assert breakdown_payload["rows"][0]["breakdown_value"] == "US"
+
+    app.dependency_overrides = {}

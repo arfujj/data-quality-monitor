@@ -65,6 +65,7 @@
 {% block scripts %}
 <script>
   const runId = {{ run.id }};
+  const datasetId = {{ run.dataset_id }};
   const checksBody = document.getElementById("checks-body");
   const stepQueued = document.getElementById("step-queued");
   const stepRunning = document.getElementById("step-running");
@@ -86,6 +87,8 @@
   let searchTerm = "";
   let onlyChanges = false;
   let latestData = null;
+  const trendCache = {};
+  const breakdownCache = {};
 
   function statusBadge(status) {
     const lower = status.toLowerCase();
@@ -109,6 +112,105 @@
     if (ms === null || ms === undefined) return "—";
     if (ms < 1000) return `${ms} ms`;
     return `${(ms / 1000).toFixed(2)} s`;
+  }
+
+  function slug(value) {
+    return String(value).replace(/[^a-zA-Z0-9_-]/g, "_");
+  }
+
+  function renderTrendSparkline(points, title) {
+    const numericPoints = points.filter(p => typeof p.value === "number");
+    if (!numericPoints.length) {
+      return `<div class="chart-empty">No numeric trend data</div>`;
+    }
+    const width = 260;
+    const height = 80;
+    const padding = 8;
+    const values = numericPoints.map(p => p.value);
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const range = max - min || 1;
+    const stepX = (width - 2 * padding) / Math.max(numericPoints.length - 1, 1);
+    const polyline = numericPoints
+      .map((p, i) => {
+        const x = padding + i * stepX;
+        const y = height - padding - ((p.value - min) / range) * (height - 2 * padding);
+        return `${x},${y}`;
+      })
+      .join(" ");
+    const last = numericPoints[numericPoints.length - 1];
+    return `
+      <div class="chart-block">
+        <div class="chart-title">${title} (latest: ${last.value})</div>
+        <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+          <polyline fill="none" stroke="#0b5cab" stroke-width="2" points="${polyline}" />
+        </svg>
+      </div>
+    `;
+  }
+
+  function renderBreakdownBars(rows) {
+    if (!rows || !rows.length) {
+      return `<div class="chart-empty">No breakdown data</div>`;
+    }
+    const width = 260;
+    const barHeight = 18;
+    const gap = 8;
+    const max = Math.max(...rows.map(r => Number(r.null_rate || 0)), 0.0001);
+    const svgHeight = rows.length * (barHeight + gap);
+    const bars = rows.map((row, idx) => {
+      const rate = Number(row.null_rate || 0);
+      const y = idx * (barHeight + gap);
+      const barWidth = Math.max(2, (rate / max) * (width - 110));
+      const label = String(row.breakdown_value ?? "NULL");
+      return `
+        <text x="0" y="${y + 13}" font-size="11">${label}</text>
+        <rect x="110" y="${y + 2}" width="${barWidth}" height="${barHeight - 4}" fill="#991b1b"></rect>
+        <text x="${110 + barWidth + 4}" y="${y + 13}" font-size="11">${rate.toFixed(3)}</text>
+      `;
+    }).join("");
+    return `
+      <div class="chart-block">
+        <div class="chart-title">Null-rate by breakdown</div>
+        <svg width="${width}" height="${svgHeight}" viewBox="0 0 ${width} ${svgHeight}">
+          ${bars}
+        </svg>
+      </div>
+    `;
+  }
+
+  async function loadTrend(checkName) {
+    const cacheKey = `${datasetId}:${checkName}`;
+    if (trendCache[cacheKey]) return trendCache[cacheKey];
+    const response = await fetch(`/datasets/${datasetId}/checks/${checkName}/trend?n=20`);
+    if (!response.ok) return null;
+    const payload = await response.json();
+    trendCache[cacheKey] = payload.points || [];
+    return trendCache[cacheKey];
+  }
+
+  async function loadBreakdown(checkName) {
+    const cacheKey = `${datasetId}:${checkName}`;
+    if (breakdownCache[cacheKey]) return breakdownCache[cacheKey];
+    const response = await fetch(`/datasets/${datasetId}/checks/${checkName}/breakdown?n=8`);
+    if (!response.ok) return null;
+    const payload = await response.json();
+    breakdownCache[cacheKey] = payload.rows || [];
+    return breakdownCache[cacheKey];
+  }
+
+  async function renderChartsForCheck(check, trendContainerId, breakdownContainerId) {
+    const trendContainer = document.getElementById(trendContainerId);
+    if (!trendContainer) return;
+    const points = await loadTrend(check.name);
+    trendContainer.innerHTML = renderTrendSparkline(points || [], `${check.name} trend`);
+
+    if (check.name === "null_rate") {
+      const breakdownContainer = document.getElementById(breakdownContainerId);
+      if (!breakdownContainer) return;
+      const rows = await loadBreakdown(check.name);
+      breakdownContainer.innerHTML = renderBreakdownBars(rows || []);
+    }
   }
 
   function renderHint(hint) {
@@ -149,6 +251,9 @@
     });
     const ordered = filtered.slice().sort((a, b) => a.name.localeCompare(b.name));
     ordered.forEach(check => {
+      const checkSlug = slug(check.name);
+      const trendContainerId = `trend-${checkSlug}`;
+      const breakdownContainerId = `breakdown-${checkSlug}`;
       const sqlDetails = check.sql
         ? `<details><summary>SQL</summary><pre>${check.sql}</pre></details>`
         : "—";
@@ -165,6 +270,11 @@
         <td>
           ${sqlDetails}
           <div>${details}</div>
+          <details>
+            <summary>Charts</summary>
+            <div id="${trendContainerId}" class="chart-container">Loading trend...</div>
+            ${check.name === "null_rate" ? `<div id="${breakdownContainerId}" class="chart-container">Loading breakdown...</div>` : ""}
+          </details>
           ${check.status === "FAIL" && check.explain ? `
           <details>
             <summary>Explain</summary>
@@ -199,6 +309,7 @@
         </td>
       `;
       checksBody.appendChild(row);
+      renderChartsForCheck(check, trendContainerId, breakdownContainerId);
     });
   }
 

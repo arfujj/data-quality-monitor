@@ -176,6 +176,75 @@ def run_now(dataset_id: int, db: Session = Depends(get_db)):
     return {"run_id": run.id, "status": run.status}
 
 
+@app.get("/datasets/{dataset_id}/checks/{check_name}/trend")
+def check_trend(dataset_id: int, check_name: str, n: int = 20, db: Session = Depends(get_db)):
+    if n < 1:
+        raise HTTPException(status_code=400, detail="n must be >= 1")
+    rows = (
+        db.query(CheckResult, Run)
+        .join(Run, CheckResult.run_id == Run.id)
+        .filter(Run.dataset_id == dataset_id, CheckResult.check_type == check_name)
+        .order_by(Run.started_at.desc())
+        .limit(min(n, 200))
+        .all()
+    )
+    rows = list(reversed(rows))
+
+    def _to_float(value: str | None) -> float | None:
+        if value is None:
+            return None
+        try:
+            return float(value)
+        except ValueError:
+            return None
+
+    return {
+        "dataset_id": dataset_id,
+        "check_name": check_name,
+        "points": [
+            {
+                "run_id": run.id,
+                "started_at": run.started_at,
+                "status": result.status,
+                "value": _to_float(result.value),
+                "raw_value": result.value,
+            }
+            for result, run in rows
+        ],
+    }
+
+
+@app.get("/datasets/{dataset_id}/checks/{check_name}/breakdown")
+def check_breakdown(dataset_id: int, check_name: str, n: int = 10, db: Session = Depends(get_db)):
+    rows = (
+        db.query(CheckResult, Run)
+        .join(Run, CheckResult.run_id == Run.id)
+        .filter(
+            Run.dataset_id == dataset_id,
+            CheckResult.check_type == check_name,
+            CheckResult.hint_json.isnot(None),
+        )
+        .order_by(Run.started_at.desc())
+        .limit(50)
+        .all()
+    )
+
+    for result, run in rows:
+        try:
+            hint = json.loads(result.hint_json or "")
+        except json.JSONDecodeError:
+            continue
+        if hint.get("type") == "null_rate_breakdown":
+            return {
+                "dataset_id": dataset_id,
+                "check_name": check_name,
+                "run_id": run.id,
+                "rows": (hint.get("rows") or [])[: min(max(n, 1), 50)],
+            }
+
+    return {"dataset_id": dataset_id, "check_name": check_name, "run_id": None, "rows": []}
+
+
 @app.post("/alerts/{alert_id}/ack")
 def ack_alert(
     alert_id: int,

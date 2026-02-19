@@ -227,6 +227,52 @@ def run_detail(run_id: int, request: Request, db: Session = Depends(get_db)):
         "run_detail.html",
         {"request": request, "run": run, "check_results": check_results},
     )
+
+
+@app.get("/runs/{run_id}/events")
+def run_events(run_id: int, db: Session = Depends(get_db)):
+    run = db.query(Run).filter(Run.id == run_id).first()
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+
+    results = (
+        db.query(CheckResult)
+        .filter(CheckResult.run_id == run_id)
+        .order_by(CheckResult.created_at.asc())
+        .all()
+    )
+
+    def _duration_ms(result: CheckResult) -> int | None:
+        if result.duration_ms is not None:
+            return result.duration_ms
+        if result.started_at and result.finished_at:
+            delta = result.finished_at - result.started_at
+            return int(delta.total_seconds() * 1000)
+        return None
+
+    return {
+        "run": {
+            "id": run.id,
+            "status": run.status,
+            "started_at": run.started_at,
+            "finished_at": run.finished_at,
+        },
+        "checks": [
+            {
+                "name": r.check_type,
+                "status": r.status,
+                "started_at": r.started_at,
+                "finished_at": r.finished_at,
+                "duration_ms": _duration_ms(r),
+                "value": r.value,
+                "threshold": r.threshold,
+                "message": r.message,
+                "sql": r.sql,
+                "hint": json.loads(r.hint_json) if r.hint_json else None,
+            }
+            for r in results
+        ],
+    }
 @app.middleware("http")
 async def add_request_id(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())

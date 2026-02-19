@@ -13,115 +13,115 @@
 </div>
 
 <div class="card">
+  <h3>Run Timeline</h3>
+  <div id="timeline" class="card">
+    <p>
+      <span id="step-queued" class="badge queued">Queued</span>
+      →
+      <span id="step-running" class="badge">Running</span>
+      →
+      <span id="step-completed" class="badge">Completed</span>
+    </p>
+    <p id="run-meta"></p>
+  </div>
+
   <h3>Checks</h3>
-  {% set skipped_checks = check_results | selectattr("status", "equalto", "SKIP") | list %}
-  {% set active_checks = check_results | rejectattr("status", "equalto", "SKIP") | list %}
-  <table>
+  <table id="checks-table">
     <thead>
       <tr>
         <th>Check</th>
         <th>Status</th>
+        <th>Duration</th>
         <th>Value</th>
         <th>Threshold</th>
         <th>Message</th>
-        <th>Executed SQL</th>
         <th>Details</th>
       </tr>
     </thead>
-    <tbody>
-      {% for result in active_checks %}
-      <tr>
-        <td>{{ result.check_type }}</td>
-        {% set status = result.status.lower() %}
-        <td><span class="badge {{ status }}">{{ result.status }}</span></td>
-        <td>{{ result.value }}</td>
-        <td>{{ result.threshold }}</td>
-        <td>{{ result.message }}</td>
-        <td>
-          {% if result.sql %}
-          <details>
-            <summary>Show SQL</summary>
-            <pre>{{ result.sql }}</pre>
-          </details>
-          {% else %}
-          —
-          {% endif %}
-        </td>
-        <td>
-          {% if result.status == "FAIL" and result.hint %}
-          <details>
-            <summary>Show details</summary>
-            {% if result.hint.type == "freshness_partitions" %}
-              <table>
-                <thead>
-                  <tr><th>Partition</th><th>Max Timestamp</th></tr>
-                </thead>
-                <tbody>
-                  {% for row in result.hint.rows %}
-                  <tr><td>{{ row.partition_value }}</td><td>{{ row.max_ts }}</td></tr>
-                  {% endfor %}
-                </tbody>
-              </table>
-            {% elif result.hint.type == "null_rate_breakdown" %}
-              <table>
-                <thead>
-                  <tr><th>Breakdown</th><th>Null Rate</th><th>Nulls</th><th>Total</th></tr>
-                </thead>
-                <tbody>
-                  {% for row in result.hint.rows %}
-                  <tr>
-                    <td>{{ row.breakdown_value }}</td>
-                    <td>{{ row.null_rate }}</td>
-                    <td>{{ row.nulls }}</td>
-                    <td>{{ row.total }}</td>
-                  </tr>
-                  {% endfor %}
-                </tbody>
-              </table>
-            {% elif result.hint.type == "row_count_partitions" %}
-              <table>
-                <thead>
-                  <tr><th>Partition</th><th>Row Count</th></tr>
-                </thead>
-                <tbody>
-                  {% for row in result.hint.rows %}
-                  <tr><td>{{ row.partition_value }}</td><td>{{ row.row_count }}</td></tr>
-                  {% endfor %}
-                </tbody>
-              </table>
-            {% endif %}
-          </details>
-          {% else %}
-          —
-          {% endif %}
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
+    <tbody id="checks-body"></tbody>
   </table>
 </div>
+{% endblock %}
 
-{% if skipped_checks %}
-<div class="card">
-  <h3>Skipped Checks</h3>
-  <table>
-    <thead>
-      <tr>
-        <th>Check</th>
-        <th>Status</th>
-        <th>Message</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for result in skipped_checks %}
-      <tr>
-        <td>{{ result.check_type }}</td>
-        <td><span class="badge skip">SKIP</span></td>
-        <td>{{ result.message }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-{% endif %}
+{% block scripts %}
+<script>
+  const runId = {{ run.id }};
+  const checksBody = document.getElementById("checks-body");
+  const stepQueued = document.getElementById("step-queued");
+  const stepRunning = document.getElementById("step-running");
+  const stepCompleted = document.getElementById("step-completed");
+  const runMeta = document.getElementById("run-meta");
+
+  function statusBadge(status) {
+    const lower = status.toLowerCase();
+    return `<span class="badge ${lower}">${status}</span>`;
+  }
+
+  function formatDuration(ms) {
+    if (ms === null || ms === undefined) return "—";
+    if (ms < 1000) return `${ms} ms`;
+    return `${(ms / 1000).toFixed(2)} s`;
+  }
+
+  function renderHint(hint) {
+    if (!hint) return "—";
+    let rows = "";
+    if (hint.type === "freshness_partitions") {
+      rows = hint.rows.map(r => `<tr><td>${r.partition_value}</td><td>${r.max_ts}</td></tr>`).join("");
+      return `<details><summary>Show details</summary><table><thead><tr><th>Partition</th><th>Max Timestamp</th></tr></thead><tbody>${rows}</tbody></table></details>`;
+    }
+    if (hint.type === "null_rate_breakdown") {
+      rows = hint.rows.map(r => `<tr><td>${r.breakdown_value}</td><td>${r.null_rate}</td><td>${r.nulls}</td><td>${r.total}</td></tr>`).join("");
+      return `<details><summary>Show details</summary><table><thead><tr><th>Breakdown</th><th>Null Rate</th><th>Nulls</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table></details>`;
+    }
+    if (hint.type === "row_count_partitions") {
+      rows = hint.rows.map(r => `<tr><td>${r.partition_value}</td><td>${r.row_count}</td></tr>`).join("");
+      return `<details><summary>Show details</summary><table><thead><tr><th>Partition</th><th>Row Count</th></tr></thead><tbody>${rows}</tbody></table></details>`;
+    }
+    return "—";
+  }
+
+  function renderChecks(checks) {
+    checksBody.innerHTML = "";
+    const ordered = checks.slice().sort((a, b) => a.name.localeCompare(b.name));
+    ordered.forEach(check => {
+      const sqlDetails = check.sql
+        ? `<details><summary>SQL</summary><pre>${check.sql}</pre></details>`
+        : "—";
+      const details = check.status === "FAIL" ? renderHint(check.hint) : "—";
+      const row = document.createElement("tr");
+      row.innerHTML = `
+        <td>${check.name}</td>
+        <td>${statusBadge(check.status)}</td>
+        <td>${formatDuration(check.duration_ms)}</td>
+        <td>${check.value ?? "—"}</td>
+        <td>${check.threshold ?? "—"}</td>
+        <td>${check.message ?? "—"}</td>
+        <td>${sqlDetails}<div>${details}</div></td>
+      `;
+      checksBody.appendChild(row);
+    });
+  }
+
+  function updateTimeline(run) {
+    const status = run.status;
+    stepQueued.className = "badge success";
+    stepRunning.className = "badge " + (status === "RUNNING" ? "running" : (status === "SUCCESS" || status === "FAIL" ? "success" : ""));
+    stepCompleted.className = "badge " + (status === "SUCCESS" || status === "FAIL" ? "success" : "");
+    runMeta.textContent = `Status: ${status} | Started: ${run.started_at || "—"} | Finished: ${run.finished_at || "—"}`;
+  }
+
+  async function poll() {
+    const response = await fetch(`/runs/${runId}/events`);
+    if (!response.ok) return;
+    const data = await response.json();
+    updateTimeline(data.run);
+    renderChecks(data.checks);
+    if (data.run.status === "RUNNING") {
+      setTimeout(poll, 1000);
+    }
+  }
+
+  poll();
+</script>
 {% endblock %}

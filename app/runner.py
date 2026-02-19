@@ -53,7 +53,9 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
     try:
         for check in config.get("checks", []):
             check_start = time.monotonic()
+            check_started_at = datetime.utcnow()
             outcome, sql = _run_single_check(connector, dataset, check, now)
+            check_finished_at = datetime.utcnow()
             hint_json = None
             if outcome.status == "FAIL":
                 hint = _build_hint(connector, dataset, check)
@@ -70,6 +72,9 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
                 params_json=json.dumps(check, sort_keys=True),
                 sql=sql,
                 hint_json=hint_json,
+                started_at=check_started_at,
+                finished_at=check_finished_at,
+                duration_ms=int((time.monotonic() - check_start) * 1000),
             )
             db.add(result)
             db.commit()

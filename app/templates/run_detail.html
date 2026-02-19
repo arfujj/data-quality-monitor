@@ -14,6 +14,8 @@
 
 <div class="card">
   <h3>Checks</h3>
+  {% set skipped_checks = check_results | selectattr("status", "equalto", "SKIP") | list %}
+  {% set active_checks = check_results | rejectattr("status", "equalto", "SKIP") | list %}
   <table>
     <thead>
       <tr>
@@ -26,10 +28,11 @@
       </tr>
     </thead>
     <tbody>
-      {% for result in check_results %}
+      {% for result in active_checks %}
       <tr>
         <td>{{ result.check_type }}</td>
-        <td>{{ result.status }}</td>
+        {% set status = result.status.lower() %}
+        <td><span class="badge {{ status }}">{{ result.status }}</span></td>
         <td>{{ result.value }}</td>
         <td>{{ result.threshold }}</td>
         <td>{{ result.message }}</td>
@@ -48,4 +51,28 @@
     </tbody>
   </table>
 </div>
+
+{% if skipped_checks %}
+<div class="card">
+  <h3>Skipped Checks</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Check</th>
+        <th>Status</th>
+        <th>Message</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for result in skipped_checks %}
+      <tr>
+        <td>{{ result.check_type }}</td>
+        <td><span class="badge skip">SKIP</span></td>
+        <td>{{ result.message }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
 {% endblock %}

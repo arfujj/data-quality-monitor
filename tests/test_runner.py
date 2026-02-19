@@ -83,3 +83,32 @@ def test_dataset_latest_status_matches_latest_run(monkeypatch):
     db.refresh(dataset)
     assert dataset.latest_status == "FAIL"
     assert dataset.latest_run_id == second_run.id
+
+
+def test_run_status_success_with_skip(monkeypatch):
+    SessionLocal = _make_db()
+    db = SessionLocal()
+    dataset = Dataset(name="orders", table_name="public.orders", timestamp_col="updated_at")
+    db.add(dataset)
+    db.commit()
+    db.refresh(dataset)
+
+    outcomes = [
+        (CheckOutcome("PASS", "0", "1", "ok"), "sql1"),
+        (CheckOutcome("SKIP", "0", "1", "skip"), "sql2"),
+    ]
+
+    def fake_run_single_check(connector, dataset_arg, check, now):
+        return outcomes.pop(0)
+
+    monkeypatch.setattr("app.runner._run_single_check", fake_run_single_check)
+    monkeypatch.setattr("app.runner.get_postgres_connector_from_env", lambda: object())
+
+    config = {
+        "name": "orders",
+        "table": "public.orders",
+        "checks": [{"type": "freshness"}, {"type": "row_count_anomaly"}],
+    }
+
+    run = run_dataset_checks(dataset, config, db)
+    assert run.status == "SUCCESS"

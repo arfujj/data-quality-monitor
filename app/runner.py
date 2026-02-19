@@ -132,9 +132,15 @@ def _run_single_check(connector, dataset: Dataset, check: dict[str, Any], now: d
             table, timestamp_col, int(check.get("baseline_days", 7))
         )
         current_count = connector.execute_scalar(sql_current) or 0
-        baseline_avg = connector.execute_scalar(sql_baseline) or 0
+        baseline_row = connector.execute_row(sql_baseline)
+        baseline_avg = baseline_row.get("baseline_avg") or 0
+        baseline_days = baseline_row.get("baseline_days")
         outcome = evaluate_row_count_anomaly(
-            int(current_count), float(baseline_avg), float(check["threshold_pct"])
+            int(current_count),
+            float(baseline_avg),
+            float(check["threshold_pct"]),
+            baseline_days_count=int(baseline_days) if baseline_days is not None else None,
+            baseline_days_required=int(check.get("baseline_days", 7)),
         )
         return outcome, f"{sql_current}; {sql_baseline}"
 

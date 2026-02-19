@@ -13,6 +13,9 @@ class CheckOutcome:
     message: str
 
 
+CHECK_STATUSES = {"PASS", "FAIL", "SKIP", "WARN"}
+
+
 def evaluate_freshness(max_ts: datetime | None, threshold_minutes: int, now: datetime) -> CheckOutcome:
     if max_ts is None:
         return CheckOutcome(
@@ -32,14 +35,25 @@ def evaluate_freshness(max_ts: datetime | None, threshold_minutes: int, now: dat
 
 
 def evaluate_row_count_anomaly(
-    current_count: int, baseline_avg: float, threshold_pct: float
+    current_count: int,
+    baseline_avg: float,
+    threshold_pct: float,
+    baseline_days_count: int | None = None,
+    baseline_days_required: int | None = None,
 ) -> CheckOutcome:
-    if baseline_avg == 0:
+    if baseline_avg == 0 or baseline_days_count is None:
         return CheckOutcome(
-            status="FAIL",
+            status="SKIP",
             value=str(current_count),
             threshold=str(threshold_pct),
-            message="Baseline average is 0; cannot evaluate row count change",
+            message="Baseline is missing or zero; skipping row count anomaly check",
+        )
+    if baseline_days_required and baseline_days_count < baseline_days_required:
+        return CheckOutcome(
+            status="SKIP",
+            value=str(current_count),
+            threshold=str(threshold_pct),
+            message="Insufficient baseline history; skipping row count anomaly check",
         )
     pct_change = abs(current_count - baseline_avg) / baseline_avg
     status = "PASS" if pct_change <= threshold_pct else "FAIL"
@@ -100,7 +114,7 @@ def sql_row_count_for_day(table: str, timestamp_col: str) -> str:
 
 def sql_row_count_baseline(table: str, timestamp_col: str, days: int) -> str:
     return (
-        "SELECT AVG(day_count) AS baseline_avg FROM ("
+        "SELECT AVG(day_count) AS baseline_avg, COUNT(*) AS baseline_days FROM ("
         f"SELECT DATE({timestamp_col}) AS day, COUNT(*) AS day_count "
         f"FROM {table} "
         f"WHERE {timestamp_col} >= (CURRENT_TIMESTAMP - INTERVAL '{days} days') "

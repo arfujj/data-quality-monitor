@@ -24,7 +24,18 @@ def test_evaluate_freshness_fails():
 
 def test_row_count_anomaly_handles_baseline_zero():
     outcome = evaluate_row_count_anomaly(current_count=10, baseline_avg=0, threshold_pct=0.2)
-    assert outcome.status == "FAIL"
+    assert outcome.status == "SKIP"
+
+
+def test_row_count_anomaly_skips_without_history():
+    outcome = evaluate_row_count_anomaly(
+        current_count=10,
+        baseline_avg=5,
+        threshold_pct=0.2,
+        baseline_days_count=2,
+        baseline_days_required=7,
+    )
+    assert outcome.status == "SKIP"
 
 
 def test_null_rate_passes():

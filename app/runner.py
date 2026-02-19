@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import time
 from datetime import datetime
 from typing import Any
 
@@ -20,8 +22,8 @@ from app.checks.core import (
     sql_freshness_by_partition,
     sql_null_rate_by_breakdown,
     sql_row_count_by_partition,
-    validate_identifier,
 )
+from app.sql_utils import validate_identifier
 from app.connectors.postgres import get_postgres_connector_from_env
 from app.models import Alert, CheckResult, Dataset, Run
 from app.notifier import send_notifications
@@ -37,8 +39,20 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
     now = datetime.utcnow()
     failing_results: list[CheckResult] = []
 
+    run_start = time.monotonic()
+    LOGGER.info(
+        json.dumps(
+            {
+                "event": "run_start",
+                "dataset": dataset.name,
+                "dataset_id": dataset.id,
+            }
+        )
+    )
+
     try:
         for check in config.get("checks", []):
+            check_start = time.monotonic()
             outcome, sql = _run_single_check(connector, dataset, check, now)
             hint_json = None
             if outcome.status == "FAIL":
@@ -63,6 +77,19 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
 
             if outcome.status == "FAIL":
                 failing_results.append(result)
+            LOGGER.info(
+                json.dumps(
+                    {
+                        "event": "check_complete",
+                        "dataset": dataset.name,
+                        "dataset_id": dataset.id,
+                        "run_id": run.id,
+                        "check": check["type"],
+                        "status": outcome.status,
+                        "duration_ms": int((time.monotonic() - check_start) * 1000),
+                    }
+                )
+            )
 
         run.status = "FAIL" if failing_results else "SUCCESS"
     except Exception as exc:  # noqa: BLE001
@@ -79,6 +106,19 @@ def run_dataset_checks(dataset: Dataset, config: dict[str, Any], db: Session) ->
         db.refresh(run)
 
     _handle_incident_alerts(db, dataset, run, failing_results)
+
+    LOGGER.info(
+        json.dumps(
+            {
+                "event": "run_complete",
+                "dataset": dataset.name,
+                "dataset_id": dataset.id,
+                "run_id": run.id,
+                "status": run.status,
+                "duration_ms": int((time.monotonic() - run_start) * 1000),
+            }
+        )
+    )
 
     return run
 
@@ -249,3 +289,4 @@ def _build_hint(connector, dataset: Dataset, check: dict[str, Any]) -> dict[str,
         return {"type": "row_count_partitions", "rows": rows}
 
     return None
+LOGGER = logging.getLogger("dqmonitor")

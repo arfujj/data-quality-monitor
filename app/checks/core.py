@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import re
+
+from app.sql_utils import quote_identifier
 from datetime import datetime
 from typing import Any
 
@@ -15,15 +16,6 @@ class CheckOutcome:
 
 
 CHECK_STATUSES = {"PASS", "FAIL", "SKIP", "WARN"}
-
-
-IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_\\.]*$")
-
-
-def validate_identifier(name: str) -> str:
-    if not IDENTIFIER_RE.match(name):
-        raise ValueError(f"Invalid identifier: {name}")
-    return name
 
 
 def evaluate_freshness(max_ts: datetime | None, threshold_minutes: int, now: datetime) -> CheckOutcome:
@@ -112,23 +104,26 @@ def evaluate_uniqueness(distinct_count: int, total: int, threshold: float) -> Ch
 
 
 def sql_freshness(table: str, timestamp_col: str) -> str:
-    return f"SELECT MAX({timestamp_col}) AS max_ts FROM {table}"
+    return (
+        f"SELECT MAX({quote_identifier(timestamp_col)}) AS max_ts "
+        f"FROM {quote_identifier(table)}"
+    )
 
 
 def sql_row_count_for_day(table: str, timestamp_col: str) -> str:
     return (
-        f"SELECT COUNT(*) AS current_count FROM {table} "
-        f"WHERE DATE({timestamp_col}) = CURRENT_DATE"
+        f"SELECT COUNT(*) AS current_count FROM {quote_identifier(table)} "
+        f"WHERE DATE({quote_identifier(timestamp_col)}) = CURRENT_DATE"
     )
 
 
 def sql_row_count_baseline(table: str, timestamp_col: str, days: int) -> str:
     return (
         "SELECT AVG(day_count) AS baseline_avg, COUNT(*) AS baseline_days FROM ("
-        f"SELECT DATE({timestamp_col}) AS day, COUNT(*) AS day_count "
-        f"FROM {table} "
-        f"WHERE {timestamp_col} >= (CURRENT_TIMESTAMP - INTERVAL '{days} days') "
-        f"GROUP BY DATE({timestamp_col})"
+        f"SELECT DATE({quote_identifier(timestamp_col)}) AS day, COUNT(*) AS day_count "
+        f"FROM {quote_identifier(table)} "
+        f"WHERE {quote_identifier(timestamp_col)} >= (CURRENT_TIMESTAMP - INTERVAL '{days} days') "
+        f"GROUP BY DATE({quote_identifier(timestamp_col)})"
         ") AS daily_counts"
     )
 
@@ -136,25 +131,25 @@ def sql_row_count_baseline(table: str, timestamp_col: str, days: int) -> str:
 def sql_null_rate(table: str, column: str) -> str:
     return (
         "SELECT COUNT(*) AS total, "
-        f"SUM(CASE WHEN {column} IS NULL THEN 1 ELSE 0 END) AS nulls "
-        f"FROM {table}"
+        f"SUM(CASE WHEN {quote_identifier(column)} IS NULL THEN 1 ELSE 0 END) AS nulls "
+        f"FROM {quote_identifier(table)}"
     )
 
 
 def sql_uniqueness(table: str, column: str) -> str:
     return (
         "SELECT COUNT(*) AS total, "
-        f"COUNT(DISTINCT {column}) AS distinct_count "
-        f"FROM {table}"
+        f"COUNT(DISTINCT {quote_identifier(column)}) AS distinct_count "
+        f"FROM {quote_identifier(table)}"
     )
 
 
 def sql_freshness_by_partition(table: str, timestamp_col: str, partition_col: str) -> str:
     return (
-        f"SELECT {partition_col} AS partition_value, "
-        f"MAX({timestamp_col}) AS max_ts "
-        f"FROM {table} "
-        f"GROUP BY {partition_col} "
+        f"SELECT {quote_identifier(partition_col)} AS partition_value, "
+        f"MAX({quote_identifier(timestamp_col)}) AS max_ts "
+        f"FROM {quote_identifier(table)} "
+        f"GROUP BY {quote_identifier(partition_col)} "
         f"ORDER BY max_ts ASC "
         "LIMIT 5"
     )
@@ -162,14 +157,14 @@ def sql_freshness_by_partition(table: str, timestamp_col: str, partition_col: st
 
 def sql_null_rate_by_breakdown(table: str, column: str, breakdown_col: str) -> str:
     return (
-        f"SELECT {breakdown_col} AS breakdown_value, "
+        f"SELECT {quote_identifier(breakdown_col)} AS breakdown_value, "
         "COUNT(*) AS total, "
-        f"SUM(CASE WHEN {column} IS NULL THEN 1 ELSE 0 END) AS nulls, "
+        f"SUM(CASE WHEN {quote_identifier(column)} IS NULL THEN 1 ELSE 0 END) AS nulls, "
         f"CASE WHEN COUNT(*) = 0 THEN 0 "
-        f"ELSE SUM(CASE WHEN {column} IS NULL THEN 1 ELSE 0 END)::float / COUNT(*) END "
+        f"ELSE SUM(CASE WHEN {quote_identifier(column)} IS NULL THEN 1 ELSE 0 END)::float / COUNT(*) END "
         "AS null_rate "
-        f"FROM {table} "
-        f"GROUP BY {breakdown_col} "
+        f"FROM {quote_identifier(table)} "
+        f"GROUP BY {quote_identifier(breakdown_col)} "
         "ORDER BY null_rate DESC, total DESC "
         "LIMIT 5"
     )
@@ -177,10 +172,10 @@ def sql_null_rate_by_breakdown(table: str, column: str, breakdown_col: str) -> s
 
 def sql_row_count_by_partition(table: str, partition_col: str, limit: int) -> str:
     return (
-        f"SELECT {partition_col} AS partition_value, "
+        f"SELECT {quote_identifier(partition_col)} AS partition_value, "
         "COUNT(*) AS row_count "
-        f"FROM {table} "
-        f"GROUP BY {partition_col} "
-        f"ORDER BY {partition_col} DESC "
+        f"FROM {quote_identifier(table)} "
+        f"GROUP BY {quote_identifier(partition_col)} "
+        f"ORDER BY {quote_identifier(partition_col)} DESC "
         f"LIMIT {limit}"
     )

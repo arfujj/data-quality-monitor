@@ -44,12 +44,12 @@ datasets:
         threshold: 0.999
 ```
 
-## Local Demo Steps
-1. `make setup`
-2. Set `DATABASE_URL` to your Postgres instance.
-3. `make run`
+## Demo in 60 Seconds (Docker + Makefile)
+1. `make up`
+2. `make demo-seed`
+3. `make run-now`
 4. Visit `http://localhost:8000/health` and `http://localhost:8000/datasets`.
-5. Use **Run now** on a dataset detail page or POST to `/datasets/{id}/run-now`.
+5. (Optional) `make demo-break` then `make run-now` to see failures.
 
 ## Notes
 - Row count anomaly uses Postgres SQL with `CURRENT_TIMESTAMP - INTERVAL 'N days'`.

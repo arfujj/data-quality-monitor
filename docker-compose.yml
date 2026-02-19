@@ -1,0 +1,27 @@
+services:
+  db:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: dq
+      POSTGRES_PASSWORD: dq
+      POSTGRES_DB: dqdemo
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dq -d dqdemo"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - ./scripts:/app/scripts:ro
+
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg2://dq:dq@db:5432/dqdemo
+      APP_DATABASE_URL: sqlite:///./data_quality.db
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy

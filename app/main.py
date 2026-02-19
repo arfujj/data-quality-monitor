@@ -271,6 +271,7 @@ def run_events(run_id: int, db: Session = Depends(get_db)):
                 "message": r.message,
                 "sql": r.sql,
                 "hint": json.loads(r.hint_json) if r.hint_json else None,
+                "explain": json.loads(r.explain_json) if r.explain_json else None,
             }
             for r in results
         ],

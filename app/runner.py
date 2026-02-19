@@ -326,19 +326,19 @@ def _build_explain_payload(dataset: Dataset, check: dict[str, Any], sql: str) ->
         ]
         next_queries = [
             f"SELECT MAX({timestamp_col}) AS max_ts FROM {table}",
-            f\"\"\"SELECT DATE({timestamp_col}) AS day, COUNT(*) AS rows
+            f"""SELECT DATE({timestamp_col}) AS day, COUNT(*) AS rows
 FROM {table}
 GROUP BY DATE({timestamp_col})
 ORDER BY day DESC
-LIMIT 7\"\"\",
+LIMIT 7""",
         ]
         if partition_col:
             next_queries.append(
-                f\"\"\"SELECT {partition_col} AS partition_value, MAX({timestamp_col}) AS max_ts
+                f"""SELECT {partition_col} AS partition_value, MAX({timestamp_col}) AS max_ts
 FROM {table}
 GROUP BY {partition_col}
 ORDER BY max_ts ASC
-LIMIT 10\"\"\"
+LIMIT 10"""
             )
     elif check_type == "null_rate":
         threshold = check.get("threshold")
@@ -351,24 +351,24 @@ LIMIT 10\"\"\"
             "Bad join or filter dropping keys",
         ]
         next_queries = [
-            f\"\"\"SELECT COUNT(*) AS total,
+            f"""SELECT COUNT(*) AS total,
 SUM(CASE WHEN {column} IS NULL THEN 1 ELSE 0 END) AS nulls
-FROM {table}\"\"\",
-            f\"\"\"SELECT {column}, COUNT(*) AS rows
+FROM {table}""",
+            f"""SELECT {column}, COUNT(*) AS rows
 FROM {table}
 GROUP BY {column}
 ORDER BY rows DESC
-LIMIT 10\"\"\",
+LIMIT 10""",
         ]
         if breakdown_col:
             next_queries.append(
-                f\"\"\"SELECT {breakdown_col} AS breakdown_value,
+                f"""SELECT {breakdown_col} AS breakdown_value,
 COUNT(*) AS total,
 SUM(CASE WHEN {column} IS NULL THEN 1 ELSE 0 END) AS nulls
 FROM {table}
 GROUP BY {breakdown_col}
 ORDER BY nulls DESC
-LIMIT 10\"\"\"
+LIMIT 10"""
             )
     elif check_type == "uniqueness":
         threshold = check.get("threshold")
@@ -381,14 +381,14 @@ LIMIT 10\"\"\"
             "Incorrect primary key selection",
         ]
         next_queries = [
-            f\"\"\"SELECT COUNT(*) AS total, COUNT(DISTINCT {column}) AS distinct_count
-FROM {table}\"\"\",
-            f\"\"\"SELECT {column}, COUNT(*) AS cnt
+            f"""SELECT COUNT(*) AS total, COUNT(DISTINCT {column}) AS distinct_count
+FROM {table}""",
+            f"""SELECT {column}, COUNT(*) AS cnt
 FROM {table}
 GROUP BY {column}
 HAVING COUNT(*) > 1
 ORDER BY cnt DESC
-LIMIT 20\"\"\",
+LIMIT 20""",
         ]
     else:  # row_count_anomaly
         threshold = check.get("threshold_pct")
@@ -401,20 +401,20 @@ LIMIT 20\"\"\",
             "Filters or joins changed upstream",
         ]
         next_queries = [
-            f\"\"\"SELECT COUNT(*) AS current_count FROM {table}\"\"\",
-            f\"\"\"SELECT DATE({timestamp_col}) AS day, COUNT(*) AS rows
+            f"""SELECT COUNT(*) AS current_count FROM {table}""",
+            f"""SELECT DATE({timestamp_col}) AS day, COUNT(*) AS rows
 FROM {table}
 GROUP BY DATE({timestamp_col})
 ORDER BY day DESC
-LIMIT 14\"\"\",
+LIMIT 14""",
         ]
         if partition_col:
             next_queries.append(
-                f\"\"\"SELECT {partition_col} AS partition_value, COUNT(*) AS row_count
+                f"""SELECT {partition_col} AS partition_value, COUNT(*) AS row_count
 FROM {table}
 GROUP BY {partition_col}
 ORDER BY {partition_col} DESC
-LIMIT 10\"\"\"
+LIMIT 10"""
             )
 
     return {

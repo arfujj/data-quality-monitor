@@ -19,6 +19,10 @@ services:
     build: .
     environment:
       DATABASE_URL: postgresql+psycopg2://dq:dq@db:5432/dqdemo
+      SESSION_SECRET: demo-session-secret
+      SEED_ADMIN_EMAIL: admin@example.com
+      SEED_ADMIN_PASSWORD: admin123
+      SEED_ADMIN_NAME: Demo Admin
     ports:
       - "8000:8000"
     depends_on:

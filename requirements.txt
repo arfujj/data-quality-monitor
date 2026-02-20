@@ -2,6 +2,7 @@ fastapi
 uvicorn[standard]
 SQLAlchemy
 psycopg2-binary
+itsdangerous
 PyYAML
 APScheduler
 Jinja2

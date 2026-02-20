@@ -59,8 +59,24 @@ PREVIEW_STORE: dict[str, dict] = {}
 ROLE_RANK = {"VIEWER": 1, "EDITOR": 2, "ADMIN": 3}
 
 
+def _current_user_from_session(request: Request) -> dict | None:
+    user_id = request.session.get("user_id")
+    if not user_id:
+        return None
+    user = get_user_by_id(int(user_id))
+    if not user:
+        return None
+    return {
+        "id": user["id"],
+        "email": user["email"],
+        "name": user["name"],
+        "role": user["role"],
+    }
+
+
 def _require_min_role(request: Request, min_role: str):
-    user = getattr(request.state, "current_user", None)
+    user = _current_user_from_session(request)
+    request.state.current_user = user
     if user is None:
         raise HTTPException(status_code=401, detail="Authentication required")
     if ROLE_RANK.get(user["role"], 0) < ROLE_RANK[min_role]:
@@ -1190,27 +1206,7 @@ def _build_check_payload(
 async def add_request_id(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
     request.state.request_id = request_id
-    user = None
-    user_id = request.session.get("user_id")
-    if user_id:
-        user = get_user_by_id(int(user_id))
-        if user:
-            user = {
-                "id": user["id"],
-                "email": user["email"],
-                "name": user["name"],
-                "role": user["role"],
-            }
-    request.state.current_user = user
-
-    public_paths = {"/health", "/login"}
-    if request.url.path not in public_paths and not request.url.path.startswith("/static"):
-        if user is None:
-            accept = request.headers.get("accept", "")
-            if "text/html" in accept:
-                return RedirectResponse(url=f"/login?next={request.url.path}", status_code=303)
-            return JSONResponse({"detail": "Authentication required"}, status_code=401)
-
+    request.state.current_user = None
     response = await call_next(request)
     response.headers["X-Request-ID"] = request_id
     return response

@@ -51,8 +51,9 @@ datasets:
 
 ## Demo in 60 Seconds (Docker + Makefile)
 1. `make demo`
-2. `open http://localhost:8000/datasets`
-3. `make demo-break-flow`
+2. `open http://localhost:8000/login` (demo creds: `admin@example.com` / `admin123`)
+3. `open http://localhost:8000/datasets`
+4. `make demo-break-flow`
 
 ## What You Should See
 After `make demo`:

@@ -17,6 +17,7 @@
       <span><span class="meta-key">Team:</span> <span class="meta-value">{{ dataset.owning_team or "—" }}</span></span>
       <span><span class="meta-key">Slack:</span> <span class="meta-value">{{ dataset.slack_channel or "—" }}</span></span>
       <span><span class="meta-key">Snoozed By:</span> <span class="meta-value">{{ dataset.snoozed_by or "—" }}</span></span>
+      <span><span class="meta-key">Schedule:</span> <span class="meta-value">{{ schedule_summary }}</span></span>
       <span>
         <span class="meta-key">Maintenance:</span>
         {% if snooze_active %}
@@ -49,6 +50,20 @@
       <input type="text" name="owning_team" placeholder="Owning team" value="{{ dataset.owning_team or '' }}" />
       <input type="text" name="slack_channel" placeholder="#team-alerts" value="{{ dataset.slack_channel or '' }}" />
       <button class="button secondary" type="submit">Save ownership</button>
+    </form>
+
+    <form method="post" action="/datasets/{{ dataset.id }}/schedule" class="actions" style="margin-top: var(--space-2);">
+      <label style="display:flex; align-items:center; gap:8px;">
+        <input type="checkbox" name="schedule_enabled" {% if schedule_enabled %}checked{% endif %} />
+        Enabled
+      </label>
+      <select name="schedule_type">
+        <option value="interval" {% if dataset.schedule_type == "interval" or not dataset.schedule_type %}selected{% endif %}>Interval</option>
+        <option value="cron" {% if dataset.schedule_type == "cron" %}selected{% endif %}>Cron</option>
+      </select>
+      <input type="number" name="interval_minutes" min="1" value="{{ dataset.interval_minutes or 15 }}" placeholder="Interval minutes" />
+      <input type="text" name="cron_expression" value="{{ dataset.cron_expression or '' }}" placeholder="Cron expression (e.g. */15 * * * *)" />
+      <button class="button secondary" type="submit">Save schedule</button>
     </form>
 
     <form method="post" action="/datasets/{{ dataset.id }}/snooze" class="actions" style="margin-top: var(--space-2);">

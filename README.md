@@ -110,3 +110,12 @@ After `make demo-break-flow`:
   - checks still execute and results are stored
   - incident state still updates
   - outbound notifications are suppressed until `snoozed_until`
+
+## Per-Dataset Scheduling
+- Dataset config supports:
+  - `schedule_type`: `interval` or `cron`
+  - `interval_minutes` (for `interval`)
+  - `cron_expression` (for `cron`, 5-field crontab)
+  - `schedule_enabled`: `true`/`false`
+- Scheduler registers one job per dataset when enabled.
+- Dataset detail page lets ADMIN/EDITOR edit schedule type, cadence, and enabled state.

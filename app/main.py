@@ -8,6 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Form, File, Upload
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
+from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
@@ -269,6 +270,10 @@ def _ensure_dataset_metadata_columns() -> None:
         "ALTER TABLE datasets ADD COLUMN snoozed_until DATETIME NULL",
         "ALTER TABLE datasets ADD COLUMN snooze_reason TEXT NULL",
         "ALTER TABLE datasets ADD COLUMN snoozed_by VARCHAR(255) NULL",
+        "ALTER TABLE datasets ADD COLUMN schedule_type VARCHAR(20) NULL",
+        "ALTER TABLE datasets ADD COLUMN interval_minutes INTEGER NULL",
+        "ALTER TABLE datasets ADD COLUMN cron_expression VARCHAR(255) NULL",
+        "ALTER TABLE datasets ADD COLUMN schedule_enabled INTEGER NOT NULL DEFAULT 1",
     ]
     with ENGINE.begin() as conn:
         for ddl in ddl_statements:
@@ -313,6 +318,10 @@ def _ensure_incident_schema() -> None:
 
 def _sync_datasets(db: Session, config_map: dict[str, dict]) -> None:
     for cfg in config_map.values():
+        schedule_type = cfg.get("schedule_type", "interval")
+        interval_minutes = cfg.get("interval_minutes", 15)
+        cron_expression = cfg.get("cron_expression")
+        schedule_enabled = cfg.get("schedule_enabled", True)
         dataset = db.query(Dataset).filter(Dataset.name == cfg["name"]).first()
         if dataset is None:
             dataset = Dataset(
@@ -321,6 +330,10 @@ def _sync_datasets(db: Session, config_map: dict[str, dict]) -> None:
                 table_name=cfg["table"],
                 timestamp_col=cfg.get("timestamp_col"),
                 partition_col=cfg.get("partition_col"),
+                schedule_type=schedule_type,
+                interval_minutes=interval_minutes if schedule_type == "interval" else None,
+                cron_expression=cron_expression if schedule_type == "cron" else None,
+                schedule_enabled=1 if schedule_enabled else 0,
             )
             db.add(dataset)
         else:
@@ -328,6 +341,10 @@ def _sync_datasets(db: Session, config_map: dict[str, dict]) -> None:
             dataset.table_name = cfg["table"]
             dataset.timestamp_col = cfg.get("timestamp_col")
             dataset.partition_col = cfg.get("partition_col")
+            dataset.schedule_type = schedule_type
+            dataset.interval_minutes = interval_minutes if schedule_type == "interval" else None
+            dataset.cron_expression = cron_expression if schedule_type == "cron" else None
+            dataset.schedule_enabled = 1 if schedule_enabled else 0
         db.commit()
 
 
@@ -342,6 +359,84 @@ def _run_all_datasets(config_map: dict[str, dict]) -> None:
             if not cfg:
                 continue
             run_dataset_checks(dataset, cfg, db)
+    finally:
+        db.close()
+
+
+def _schedule_job_id(dataset_id: int) -> str:
+    return f"dataset_schedule_{dataset_id}"
+
+
+def _register_dataset_job(dataset: Dataset) -> None:
+    job_id = _schedule_job_id(dataset.id)
+    existing = SCHEDULER.get_job(job_id)
+    if existing:
+        SCHEDULER.remove_job(job_id)
+
+    enabled = bool(dataset.schedule_enabled)
+    if not enabled:
+        return
+
+    schedule_type = (dataset.schedule_type or "").lower()
+    if not schedule_type:
+        return
+
+    if schedule_type == "interval":
+        minutes = int(dataset.interval_minutes or 0)
+        if minutes <= 0:
+            return
+        SCHEDULER.add_job(
+            _trigger_scheduled_dataset_run,
+            "interval",
+            minutes=minutes,
+            args=[dataset.id],
+            id=job_id,
+            replace_existing=True,
+        )
+        return
+
+    if schedule_type == "cron":
+        expr = (dataset.cron_expression or "").strip()
+        if not expr:
+            return
+        trigger = CronTrigger.from_crontab(expr)
+        SCHEDULER.add_job(
+            _trigger_scheduled_dataset_run,
+            trigger,
+            args=[dataset.id],
+            id=job_id,
+            replace_existing=True,
+        )
+        return
+
+
+def _register_all_dataset_jobs() -> None:
+    db = SessionLocal()
+    try:
+        datasets = db.query(Dataset).all()
+        for dataset in datasets:
+            _register_dataset_job(dataset)
+    finally:
+        db.close()
+
+
+def _trigger_scheduled_dataset_run(dataset_id: int) -> None:
+    db = SessionLocal()
+    try:
+        dataset = db.query(Dataset).filter(Dataset.id == dataset_id).first()
+        if dataset is None:
+            return
+        cfg = _get_dataset_runtime_config(db, dataset)
+        if not cfg:
+            return
+        run = Run(dataset_id=dataset.id, status="QUEUED")
+        db.add(run)
+        db.commit()
+        db.refresh(run)
+        worker = threading.Thread(
+            target=_run_dataset_in_background, args=(dataset.id, run.id, cfg), daemon=True
+        )
+        worker.start()
     finally:
         db.close()
 
@@ -391,15 +486,7 @@ def on_startup():
 
     app.state.config_map = config_map
 
-    if not SCHEDULER.get_jobs():
-        SCHEDULER.add_job(
-            _run_all_datasets,
-            "interval",
-            minutes=15,
-            args=[config_map],
-            id="run_all_datasets",
-            replace_existing=True,
-        )
+    if not SCHEDULER.get_job("upload_retention_cleanup"):
         SCHEDULER.add_job(
             _upload_retention_cleanup,
             "interval",
@@ -407,6 +494,7 @@ def on_startup():
             id="upload_retention_cleanup",
             replace_existing=True,
         )
+    _register_all_dataset_jobs()
     start_scheduler()
 
 
@@ -782,6 +870,7 @@ async def upload_checks_submit(
             table_name=upload["table_name"],
             timestamp_col=timestamp_col,
             owner_user_id=current_user.get("id"),
+            schedule_enabled=0,
         )
         db.add(dataset)
         db.commit()
@@ -965,6 +1054,15 @@ def dataset_detail(
     can_edit_metadata = current_user.get("role") in {"ADMIN", "EDITOR"}
     can_run_now = current_user.get("role") in {"ADMIN", "EDITOR"}
     snooze_active = bool(dataset.snoozed_until and dataset.snoozed_until > datetime.utcnow())
+    schedule_enabled = bool(dataset.schedule_enabled)
+    schedule_summary = "Disabled"
+    if schedule_enabled:
+        if dataset.schedule_type == "interval" and dataset.interval_minutes:
+            schedule_summary = f"Every {dataset.interval_minutes} minutes"
+        elif dataset.schedule_type == "cron" and dataset.cron_expression:
+            schedule_summary = f"Cron: {dataset.cron_expression}"
+        else:
+            schedule_summary = "Enabled"
 
     return templates.TemplateResponse(
         "dataset_detail.html",
@@ -984,6 +1082,8 @@ def dataset_detail(
             "can_edit_metadata": can_edit_metadata,
             "can_run_now": can_run_now,
             "snooze_active": snooze_active,
+            "schedule_enabled": schedule_enabled,
+            "schedule_summary": schedule_summary,
         },
     )
 
@@ -1050,6 +1150,53 @@ def dataset_unsnooze(
     dataset.snoozed_by = None
     db.add(dataset)
     db.commit()
+    return RedirectResponse(url=f"/datasets/{dataset.id}", status_code=303)
+
+
+@app.post("/datasets/{dataset_id}/schedule")
+async def dataset_schedule_update(
+    dataset_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_editor),
+):
+    dataset = db.query(Dataset).filter(Dataset.id == dataset_id).first()
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    form = await request.form()
+    enabled = str(form.get("schedule_enabled") or "").lower() in {"1", "true", "on", "yes"}
+    schedule_type = str(form.get("schedule_type") or "").strip().lower()
+    if schedule_type not in {"interval", "cron"}:
+        raise HTTPException(status_code=400, detail="schedule_type must be interval or cron")
+    interval_raw = str(form.get("interval_minutes") or "").strip()
+    cron_expression = str(form.get("cron_expression") or "").strip() or None
+
+    interval_minutes = None
+    if schedule_type == "interval":
+        try:
+            interval_minutes = int(interval_raw or "0")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="interval_minutes must be an integer") from exc
+        if interval_minutes <= 0:
+            raise HTTPException(status_code=400, detail="interval_minutes must be > 0")
+        cron_expression = None
+    else:
+        if not cron_expression:
+            raise HTTPException(status_code=400, detail="cron_expression is required for cron schedules")
+        try:
+            CronTrigger.from_crontab(cron_expression)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid cron expression") from exc
+        interval_minutes = None
+
+    dataset.schedule_enabled = 1 if enabled else 0
+    dataset.schedule_type = schedule_type
+    dataset.interval_minutes = interval_minutes
+    dataset.cron_expression = cron_expression
+    db.add(dataset)
+    db.commit()
+    db.refresh(dataset)
+    _register_dataset_job(dataset)
     return RedirectResponse(url=f"/datasets/{dataset.id}", status_code=303)
 
 

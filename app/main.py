@@ -18,7 +18,15 @@ import uuid
 import logging
 import threading
 
-from app.models import Alert, CheckResult, Dataset, DatasetCheckConfig, Run
+from app.models import (
+    Alert,
+    CheckResult,
+    Dataset,
+    DatasetCheckConfig,
+    IncidentAuditLog,
+    IncidentNote,
+    Run,
+)
 from app.runner import run_dataset_checks
 from app.scheduler import SCHEDULER, start_scheduler, stop_scheduler
 from app.upload_utils import (
@@ -203,11 +211,68 @@ def _load_config_map() -> dict[str, dict]:
     return config_map
 
 
+def _default_incident_title(dataset_name: str, signature: str) -> str:
+    checks = [c for c in (signature or "").split(",") if c]
+    if checks:
+        return f"{dataset_name}: {', '.join(checks[:3])} failing"
+    return f"{dataset_name}: data quality incident"
+
+
+def _add_incident_audit(
+    db: Session,
+    incident_id: int,
+    action: str,
+    actor_user_id: int | None,
+    details: dict | None = None,
+) -> None:
+    entry = IncidentAuditLog(
+        incident_id=incident_id,
+        action=action,
+        actor_user_id=actor_user_id,
+        details_json=json.dumps(details or {}, sort_keys=True),
+        created_at=datetime.utcnow(),
+    )
+    db.add(entry)
+
+
 def _ensure_dataset_metadata_columns() -> None:
     ddl_statements = [
         "ALTER TABLE datasets ADD COLUMN owner_user_id INTEGER NULL",
         "ALTER TABLE datasets ADD COLUMN owning_team VARCHAR(255) NULL",
         "ALTER TABLE datasets ADD COLUMN slack_channel VARCHAR(255) NULL",
+    ]
+    with ENGINE.begin() as conn:
+        for ddl in ddl_statements:
+            try:
+                conn.execute(text(ddl))
+            except Exception:
+                continue
+
+
+def _ensure_incident_schema() -> None:
+    ddl_statements = [
+        "ALTER TABLE alerts ADD COLUMN assigned_to_user_id INTEGER NULL",
+        "ALTER TABLE alerts ADD COLUMN severity VARCHAR(10) NOT NULL DEFAULT 'P2'",
+        "ALTER TABLE alerts ADD COLUMN title VARCHAR(255) NULL",
+        """
+        CREATE TABLE IF NOT EXISTS incident_notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            incident_id INTEGER NOT NULL,
+            author_user_id INTEGER NOT NULL,
+            body TEXT NOT NULL,
+            created_at DATETIME NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS incident_audit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            incident_id INTEGER NOT NULL,
+            action VARCHAR(50) NOT NULL,
+            actor_user_id INTEGER NULL,
+            details_json TEXT NULL,
+            created_at DATETIME NOT NULL
+        )
+        """,
     ]
     with ENGINE.begin() as conn:
         for ddl in ddl_statements:
@@ -284,6 +349,7 @@ def _get_dataset_runtime_config(db: Session, dataset: Dataset) -> dict | None:
 def on_startup():
     Base.metadata.create_all(bind=ENGINE)
     _ensure_dataset_metadata_columns()
+    _ensure_incident_schema()
     init_upload_metadata_db()
     init_auth_db()
     ensure_seed_admin_from_env()
@@ -1024,17 +1090,24 @@ def ack_alert(
     request: Request,
     acked_by: str | None = Form(None),
     db: Session = Depends(get_db),
-    _: dict = Depends(require_editor),
+    user: dict = Depends(require_editor),
 ):
     alert = db.query(Alert).filter(Alert.id == alert_id).first()
     if alert is None:
         raise HTTPException(status_code=404, detail="Alert not found")
     alert.status = "ACKED"
     alert.acked_at = datetime.utcnow()
-    alert.acked_by = acked_by
+    alert.acked_by = acked_by or user.get("email")
     db.add(alert)
+    _add_incident_audit(
+        db,
+        incident_id=alert.id,
+        action="ACK",
+        actor_user_id=user.get("id"),
+        details={"acked_by": alert.acked_by},
+    )
     db.commit()
-    redirect_to = request.headers.get("referer", "/datasets")
+    redirect_to = request.headers.get("referer", f"/alerts/{alert.id}")
     return RedirectResponse(url=redirect_to, status_code=303)
 
 
@@ -1056,9 +1129,180 @@ def alerts_page(
         .order_by(Alert.last_seen_at.desc())
         .all()
     )
+    users = list_users()
+    user_map = {user["id"]: user for user in users}
     return templates.TemplateResponse(
-        "alerts.html", {"request": request, "alerts": alerts, "status": selected_status}
+        "alerts.html",
+        {"request": request, "alerts": alerts, "status": selected_status, "user_map": user_map},
     )
+
+
+@app.get("/alerts/{alert_id}", response_class=HTMLResponse)
+def alert_detail(
+    alert_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_viewer),
+):
+    alert = db.query(Alert).filter(Alert.id == alert_id).first()
+    if alert is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    dataset = db.query(Dataset).filter(Dataset.id == alert.dataset_id).first()
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    runs = (
+        db.query(Run)
+        .filter(
+            Run.dataset_id == alert.dataset_id,
+            Run.started_at.isnot(None),
+            Run.started_at >= alert.first_seen_at,
+            Run.started_at <= alert.last_seen_at,
+        )
+        .order_by(Run.started_at.asc())
+        .all()
+    )
+    notes = (
+        db.query(IncidentNote).filter(IncidentNote.incident_id == alert.id).order_by(IncidentNote.created_at.asc()).all()
+    )
+    notes_payload = []
+    for note in notes:
+        author = get_user_by_id(note.author_user_id)
+        notes_payload.append({"note": note, "author": author})
+    audit_entries = (
+        db.query(IncidentAuditLog)
+        .filter(IncidentAuditLog.incident_id == alert.id)
+        .order_by(IncidentAuditLog.created_at.asc())
+        .all()
+    )
+    audit_payload = []
+    for entry in audit_entries:
+        actor = get_user_by_id(entry.actor_user_id) if entry.actor_user_id else None
+        details = {}
+        if entry.details_json:
+            try:
+                details = json.loads(entry.details_json)
+            except json.JSONDecodeError:
+                details = {}
+        audit_payload.append({"entry": entry, "actor": actor, "details": details})
+    users = list_users()
+    assignee = get_user_by_id(alert.assigned_to_user_id) if alert.assigned_to_user_id else None
+    can_edit_incident = user.get("role") in {"ADMIN", "EDITOR"}
+    return templates.TemplateResponse(
+        "alert_detail.html",
+        {
+            "request": request,
+            "incident": alert,
+            "dataset": dataset,
+            "runs": runs,
+            "notes": notes_payload,
+            "audit_entries": audit_payload,
+            "users": users,
+            "assignee": assignee,
+            "can_edit_incident": can_edit_incident,
+        },
+    )
+
+
+@app.post("/alerts/{alert_id}/update")
+async def alert_update(
+    alert_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_editor),
+):
+    alert = db.query(Alert).filter(Alert.id == alert_id).first()
+    if alert is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    form = await request.form()
+    title = str(form.get("title") or "").strip()
+    severity = str(form.get("severity") or "P2").strip().upper()
+    assign_raw = str(form.get("assigned_to_user_id") or "").strip()
+    if severity not in {"P1", "P2", "P3"}:
+        raise HTTPException(status_code=400, detail="Invalid severity")
+    assigned_to_user_id = int(assign_raw) if assign_raw else None
+    if assigned_to_user_id and get_user_by_id(assigned_to_user_id) is None:
+        raise HTTPException(status_code=400, detail="Assignee not found")
+
+    previous = {
+        "title": alert.title,
+        "severity": alert.severity,
+        "assigned_to_user_id": alert.assigned_to_user_id,
+    }
+    dataset = db.query(Dataset).filter(Dataset.id == alert.dataset_id).first()
+    dataset_name = dataset.name if dataset else "dataset"
+    alert.title = title or _default_incident_title(
+        dataset_name=dataset_name,
+        signature=alert.failing_checks_signature,
+    )
+    alert.severity = severity
+    alert.assigned_to_user_id = assigned_to_user_id
+    db.add(alert)
+    after = {
+        "title": alert.title,
+        "severity": alert.severity,
+        "assigned_to_user_id": alert.assigned_to_user_id,
+    }
+    if previous["assigned_to_user_id"] != after["assigned_to_user_id"]:
+        _add_incident_audit(
+            db,
+            incident_id=alert.id,
+            action="ASSIGN",
+            actor_user_id=user.get("id"),
+            details={
+                "before_assigned_to_user_id": previous["assigned_to_user_id"],
+                "after_assigned_to_user_id": after["assigned_to_user_id"],
+            },
+        )
+    if previous["severity"] != after["severity"]:
+        _add_incident_audit(
+            db,
+            incident_id=alert.id,
+            action="SEVERITY_UPDATE",
+            actor_user_id=user.get("id"),
+            details={"before": previous["severity"], "after": after["severity"]},
+        )
+    if previous["title"] != after["title"]:
+        _add_incident_audit(
+            db,
+            incident_id=alert.id,
+            action="TITLE_UPDATE",
+            actor_user_id=user.get("id"),
+            details={"before": previous["title"], "after": after["title"]},
+        )
+    db.commit()
+    return RedirectResponse(url=f"/alerts/{alert.id}", status_code=303)
+
+
+@app.post("/alerts/{alert_id}/notes")
+async def alert_add_note(
+    alert_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_editor),
+):
+    alert = db.query(Alert).filter(Alert.id == alert_id).first()
+    if alert is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    form = await request.form()
+    body = str(form.get("body") or "").strip()
+    if not body:
+        raise HTTPException(status_code=400, detail="Note body is required")
+    note = IncidentNote(
+        incident_id=alert.id,
+        author_user_id=user["id"],
+        body=body,
+        created_at=datetime.utcnow(),
+    )
+    db.add(note)
+    _add_incident_audit(
+        db,
+        incident_id=alert.id,
+        action="NOTE_ADDED",
+        actor_user_id=user.get("id"),
+        details={"preview": body[:120]},
+    )
+    db.commit()
+    return RedirectResponse(url=f"/alerts/{alert.id}", status_code=303)
 
 
 @app.get("/runs/{run_id}", response_class=HTMLResponse)

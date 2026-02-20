@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-header">
+  <h1 class="page-title">Incident #{{ incident.id }}</h1>
+  <p class="page-subtitle"><a href="/datasets/{{ dataset.id }}">{{ dataset.name }}</a></p>
+</section>
+
+<section class="stack">
+  <article class="card">
+    <h2 class="card-title">Incident Overview</h2>
+    <div class="meta-row">
+      <span><span class="meta-key">Status:</span> <span class="badge {{ incident.status.lower() }}">{{ incident.status }}</span></span>
+      <span><span class="meta-key">Severity:</span> <span class="badge neutral">{{ incident.severity or "P2" }}</span></span>
+      <span><span class="meta-key">First Seen:</span> <span class="meta-value">{{ incident.first_seen_at }}</span></span>
+      <span><span class="meta-key">Last Seen:</span> <span class="meta-value">{{ incident.last_seen_at }}</span></span>
+      <span><span class="meta-key">Assignee:</span> <span class="meta-value">{{ assignee.name if assignee else "—" }}</span></span>
+      <span><span class="meta-key">Signature:</span> <span class="meta-value">{{ incident.failing_checks_signature }}</span></span>
+    </div>
+    <p style="margin-top: var(--space-3);"><strong>Title:</strong> {{ incident.title or "—" }}</p>
+
+    {% if can_edit_incident %}
+    <form method="post" action="/alerts/{{ incident.id }}/update" class="actions" style="margin-top: var(--space-3);">
+      <input type="text" name="title" value="{{ incident.title or '' }}" placeholder="Incident title" />
+      <select name="severity">
+        <option value="P1" {% if incident.severity == "P1" %}selected{% endif %}>P1</option>
+        <option value="P2" {% if incident.severity == "P2" or not incident.severity %}selected{% endif %}>P2</option>
+        <option value="P3" {% if incident.severity == "P3" %}selected{% endif %}>P3</option>
+      </select>
+      <select name="assigned_to_user_id">
+        <option value="">Unassigned</option>
+        {% for user in users %}
+        {% if user.role in ["ADMIN", "EDITOR"] %}
+        <option value="{{ user.id }}" {% if incident.assigned_to_user_id == user.id %}selected{% endif %}>
+          {{ user.name }} ({{ user.role }})
+        </option>
+        {% endif %}
+        {% endfor %}
+      </select>
+      <button class="button secondary" type="submit">Update Incident</button>
+    </form>
+    {% endif %}
+
+    {% if can_edit_incident and incident.status == "OPEN" %}
+    <form method="post" action="/alerts/{{ incident.id }}/ack" class="actions" style="margin-top: var(--space-3);">
+      <input type="text" name="acked_by" placeholder="Acked by (optional)" />
+      <button class="button secondary" type="submit">Acknowledge</button>
+    </form>
+    {% endif %}
+  </article>
+
+  <article class="card">
+    <h2 class="card-title">Timeline</h2>
+    {% if runs %}
+    <table>
+      <thead>
+        <tr>
+          <th>Run</th>
+          <th>Status</th>
+          <th>Started</th>
+          <th>Finished</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for run in runs %}
+        <tr>
+          <td><a href="/runs/{{ run.id }}">#{{ run.id }}</a></td>
+          <td><span class="badge {{ run.status.lower() }}">{{ run.status }}</span></td>
+          <td>{{ run.started_at }}</td>
+          <td>{{ run.finished_at }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p>No runs found within this incident window.</p>
+    {% endif %}
+  </article>
+
+  <article class="card">
+    <h2 class="card-title">Notes</h2>
+    {% if can_edit_incident %}
+    <form method="post" action="/alerts/{{ incident.id }}/notes" class="stack" style="margin-bottom: var(--space-4);">
+      <textarea name="body" rows="4" placeholder="Add investigation notes, links, next steps..." required style="padding: 10px; border-radius: var(--radius-sm); border: 1px solid var(--color-border);"></textarea>
+      <button class="button" type="submit">Add Note</button>
+    </form>
+    {% endif %}
+    {% if notes %}
+    <div class="stack">
+      {% for item in notes %}
+      <article class="card" style="box-shadow: var(--shadow-sm);">
+        <p style="margin:0 0 var(--space-2); white-space: pre-wrap;">{{ item.note.body }}</p>
+        <div class="meta-row">
+          <span><span class="meta-key">Author:</span> <span class="meta-value">{{ item.author.name if item.author else ("User #" ~ item.note.author_user_id) }}</span></span>
+          <span><span class="meta-key">At:</span> <span class="meta-value">{{ item.note.created_at }}</span></span>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p>No notes yet.</p>
+    {% endif %}
+  </article>
+
+  <article class="card">
+    <h2 class="card-title">Audit Log</h2>
+    {% if audit_entries %}
+    <table>
+      <thead>
+        <tr>
+          <th>At</th>
+          <th>Action</th>
+          <th>Actor</th>
+          <th>Details</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in audit_entries %}
+        <tr>
+          <td>{{ row.entry.created_at }}</td>
+          <td>{{ row.entry.action }}</td>
+          <td>{{ row.actor.name if row.actor else "System" }}</td>
+          <td><code>{{ row.details }}</code></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p>No audit entries yet.</p>
+    {% endif %}
+  </article>
+</section>
+{% endblock %}

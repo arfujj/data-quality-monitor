@@ -95,3 +95,9 @@ After `make demo-break-flow`:
 - On dataset detail, ADMIN/EDITOR can update owner/team/routing metadata.
 - `/datasets` supports filters by owner and team.
 - Alert webhook/email payload includes owner/team metadata and dataset link for routing.
+
+## Incident Workflow
+- Incident page: `GET /alerts/{id}` with status, severity, assignment, timeline, notes, and audit log.
+- Incident fields include `assigned_to_user_id`, `severity` (`P1/P2/P3`), and editable `title`.
+- Notes are stored in `incident_notes` with author and timestamp.
+- Audit events are recorded in `incident_audit_logs` for ack, assign, resolve, and note creation.

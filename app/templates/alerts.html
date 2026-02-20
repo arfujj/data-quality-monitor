@@ -16,9 +16,12 @@
   <table>
     <thead>
       <tr>
+        <th>Incident</th>
         <th>Dataset</th>
+        <th>Severity</th>
+        <th>Assignee</th>
         <th>Status</th>
-        <th>Signature</th>
+        <th>Title</th>
         <th>First Seen</th>
         <th>Last Seen</th>
         <th>Run</th>
@@ -27,9 +30,18 @@
     <tbody>
       {% for alert, dataset in alerts %}
       <tr>
+        <td><a href="/alerts/{{ alert.id }}">#{{ alert.id }}</a></td>
         <td><a href="/datasets/{{ alert.dataset_id }}">{{ dataset.name }}</a></td>
+        <td><span class="badge neutral">{{ alert.severity or "P2" }}</span></td>
+        <td>
+          {% if alert.assigned_to_user_id and alert.assigned_to_user_id in user_map %}
+            {{ user_map[alert.assigned_to_user_id].name }}
+          {% else %}
+            —
+          {% endif %}
+        </td>
         <td><span class="badge {{ alert.status.lower() }}">{{ alert.status }}</span></td>
-        <td>{{ alert.failing_checks_signature }}</td>
+        <td>{{ alert.title or alert.failing_checks_signature }}</td>
         <td>{{ alert.first_seen_at }}</td>
         <td>{{ alert.last_seen_at }}</td>
         <td><a href="/runs/{{ alert.run_id_first_seen }}">#{{ alert.run_id_first_seen }}</a></td>

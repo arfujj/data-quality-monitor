@@ -29,8 +29,29 @@ from app.checks.core import (
 )
 from app.sql_utils import validate_identifier
 from app.connectors.postgres import get_postgres_connector_from_env
-from app.models import Alert, CheckResult, Dataset, Run
+from app.models import Alert, CheckResult, Dataset, IncidentAuditLog, Run
 from app.notifier import send_notifications
+
+
+def _default_incident_title(dataset_name: str, signature: str) -> str:
+    checks = [c for c in (signature or "").split(",") if c]
+    if checks:
+        return f"{dataset_name}: {', '.join(checks[:3])} failing"
+    return f"{dataset_name}: data quality incident"
+
+
+def _add_incident_audit(
+    db: Session, incident_id: int, action: str, details: dict | None = None
+) -> None:
+    db.add(
+        IncidentAuditLog(
+            incident_id=incident_id,
+            action=action,
+            actor_user_id=None,
+            details_json=json.dumps(details or {}, sort_keys=True),
+            created_at=datetime.utcnow(),
+        )
+    )
 
 
 def run_dataset_checks(
@@ -177,6 +198,12 @@ def _handle_incident_alerts(
             open_alert.status = "RESOLVED"
             open_alert.last_seen_at = now
             db.add(open_alert)
+            _add_incident_audit(
+                db,
+                incident_id=open_alert.id,
+                action="RESOLVE",
+                details={"reason": "run_success", "run_id": run.id},
+            )
             db.commit()
         return
 
@@ -196,6 +223,9 @@ def _handle_incident_alerts(
             dataset_id=dataset.id,
             run_id_first_seen=run.id,
             status="OPEN",
+            assigned_to_user_id=None,
+            severity="P2",
+            title=_default_incident_title(dataset.name, signature),
             failing_checks_signature=signature,
             first_seen_at=now,
             last_seen_at=now,
@@ -203,6 +233,13 @@ def _handle_incident_alerts(
         db.add(alert)
         db.commit()
         db.refresh(alert)
+        _add_incident_audit(
+            db,
+            incident_id=alert.id,
+            action="OPEN",
+            details={"run_id": run.id, "signature": signature},
+        )
+        db.commit()
         send_notifications(alert, dataset, run, failing_results)
         return
 
@@ -217,9 +254,20 @@ def _handle_incident_alerts(
     current_alert.status = "OPEN"
     current_alert.acked_at = None
     current_alert.acked_by = None
+    if not current_alert.title:
+        current_alert.title = _default_incident_title(dataset.name, signature)
+    if not current_alert.severity:
+        current_alert.severity = "P2"
     db.add(current_alert)
     db.commit()
     db.refresh(current_alert)
+    _add_incident_audit(
+        db,
+        incident_id=current_alert.id,
+        action="SIGNATURE_CHANGED",
+        details={"run_id": run.id, "signature": signature},
+    )
+    db.commit()
     send_notifications(current_alert, dataset, run, failing_results)
 
 

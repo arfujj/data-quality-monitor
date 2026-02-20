@@ -5,8 +5,9 @@ import os
 import re
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Form, File, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
+from starlette.middleware.sessions import SessionMiddleware
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
@@ -35,12 +36,48 @@ from app.upload_metadata import (
     mark_upload_deleted,
 )
 from app.sql_utils import quote_identifier
+from app.auth_store import (
+    authenticate_user,
+    create_user,
+    ensure_seed_admin_from_env,
+    get_user_by_id,
+    init_auth_db,
+    list_users,
+    update_user_role,
+)
 
 logging.basicConfig(level=logging.INFO)
 
 app = FastAPI(title="Data Quality Monitor")
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=os.getenv("SESSION_SECRET", "dev-session-secret-change-me"),
+    same_site="lax",
+)
 templates = Jinja2Templates(directory="app/templates")
 PREVIEW_STORE: dict[str, dict] = {}
+ROLE_RANK = {"VIEWER": 1, "EDITOR": 2, "ADMIN": 3}
+
+
+def _require_min_role(request: Request, min_role: str):
+    user = getattr(request.state, "current_user", None)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    if ROLE_RANK.get(user["role"], 0) < ROLE_RANK[min_role]:
+        raise HTTPException(status_code=403, detail=f"{min_role} role required")
+    return user
+
+
+def require_viewer(request: Request):
+    return _require_min_role(request, "VIEWER")
+
+
+def require_editor(request: Request):
+    return _require_min_role(request, "EDITOR")
+
+
+def require_admin(request: Request):
+    return _require_min_role(request, "ADMIN")
 
 
 def _slugify(value: str) -> str:
@@ -217,6 +254,8 @@ def _get_dataset_runtime_config(db: Session, dataset: Dataset) -> dict | None:
 def on_startup():
     Base.metadata.create_all(bind=ENGINE)
     init_upload_metadata_db()
+    init_auth_db()
+    ensure_seed_admin_from_env()
     config_map = _load_config_map()
     db = SessionLocal()
     try:
@@ -260,13 +299,88 @@ def root():
     return RedirectResponse(url="/datasets")
 
 
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request):
+    if getattr(request.state, "current_user", None):
+        return RedirectResponse(url="/datasets")
+    return templates.TemplateResponse("login.html", {"request": request, "error": None})
+
+
+@app.post("/login", response_class=HTMLResponse)
+async def login_submit(request: Request):
+    form = await request.form()
+    email = str(form.get("email") or "").strip().lower()
+    password = str(form.get("password") or "")
+    user = authenticate_user(email, password)
+    if user is None:
+        return templates.TemplateResponse(
+            "login.html",
+            {"request": request, "error": "Invalid email or password."},
+            status_code=401,
+        )
+    request.session["user_id"] = user["id"]
+    next_url = str(form.get("next") or "/datasets")
+    if not next_url.startswith("/"):
+        next_url = "/datasets"
+    return RedirectResponse(url=next_url, status_code=303)
+
+
+@app.post("/logout")
+def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse(url="/login", status_code=303)
+
+
+@app.get("/admin/users", response_class=HTMLResponse)
+def admin_users(request: Request, _: dict = Depends(require_admin)):
+    users = list_users()
+    return templates.TemplateResponse(
+        "admin_users.html",
+        {"request": request, "users": users, "error": None},
+    )
+
+
+@app.post("/admin/users", response_class=HTMLResponse)
+async def admin_users_create(request: Request, _: dict = Depends(require_admin)):
+    form = await request.form()
+    email = str(form.get("email") or "").strip().lower()
+    name = str(form.get("name") or "").strip()
+    role = str(form.get("role") or "VIEWER").strip().upper()
+    password = str(form.get("password") or "")
+    if not email or not name or not password:
+        users = list_users()
+        return templates.TemplateResponse(
+            "admin_users.html",
+            {"request": request, "users": users, "error": "Email, name and password are required."},
+            status_code=400,
+        )
+    try:
+        create_user(email=email, name=name, role=role, password=password)
+    except Exception as exc:
+        users = list_users()
+        return templates.TemplateResponse(
+            "admin_users.html",
+            {"request": request, "users": users, "error": f"Could not create user: {exc}"},
+            status_code=400,
+        )
+    return RedirectResponse(url="/admin/users", status_code=303)
+
+
+@app.post("/admin/users/{user_id}/role")
+async def admin_users_update_role(user_id: int, request: Request, _: dict = Depends(require_admin)):
+    form = await request.form()
+    role = str(form.get("role") or "").strip().upper()
+    update_user_role(user_id, role)
+    return RedirectResponse(url="/admin/users", status_code=303)
+
+
 @app.get("/uploads/new", response_class=HTMLResponse)
-def upload_new(request: Request):
+def upload_new(request: Request, _: dict = Depends(require_editor)):
     return templates.TemplateResponse("upload_new.html", {"request": request, "error": None})
 
 
 @app.get("/uploads", response_class=HTMLResponse)
-def upload_list(request: Request, status: str = "ACTIVE"):
+def upload_list(request: Request, status: str = "ACTIVE", _: dict = Depends(require_editor)):
     selected_status = status.upper()
     if selected_status not in {"ACTIVE", "DELETED", "ALL"}:
         raise HTTPException(status_code=400, detail="Invalid upload status filter")
@@ -282,6 +396,7 @@ async def upload_preview(
     request: Request,
     file: UploadFile = File(...),
     dataset_name: str | None = Form(None),
+    _: dict = Depends(require_editor),
 ):
     if not file.filename:
         return templates.TemplateResponse(
@@ -324,6 +439,7 @@ async def upload_ingest(
     request: Request,
     file: UploadFile = File(...),
     dataset_name: str | None = Form(None),
+    _: dict = Depends(require_editor),
 ):
     if not file.filename:
         return templates.TemplateResponse(
@@ -379,7 +495,7 @@ async def upload_ingest(
 
 
 @app.post("/uploads/continue", response_class=HTMLResponse)
-def upload_continue(request: Request, preview_id: str = Form(...)):
+def upload_continue(request: Request, preview_id: str = Form(...), _: dict = Depends(require_editor)):
     preview = PREVIEW_STORE.get(preview_id)
     if not preview:
         raise HTTPException(status_code=404, detail="Preview not found or expired")
@@ -390,7 +506,12 @@ def upload_continue(request: Request, preview_id: str = Form(...)):
 
 
 @app.get("/uploads/{upload_id}", response_class=HTMLResponse)
-def upload_detail(upload_id: int, request: Request, db: Session = Depends(get_db)):
+def upload_detail(
+    upload_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_editor),
+):
     upload = get_upload_record(upload_id)
     if upload is None:
         raise HTTPException(status_code=404, detail="Upload not found")
@@ -406,7 +527,7 @@ def upload_detail(upload_id: int, request: Request, db: Session = Depends(get_db
 
 
 @app.get("/uploads/{upload_id}/configure", response_class=HTMLResponse)
-def upload_configure(upload_id: int, request: Request):
+def upload_configure(upload_id: int, request: Request, _: dict = Depends(require_editor)):
     upload = get_upload_record(upload_id)
     if upload is None:
         raise HTTPException(status_code=404, detail="Upload not found")
@@ -419,7 +540,7 @@ def upload_configure(upload_id: int, request: Request):
 
 
 @app.get("/uploads/{upload_id}/checks", response_class=HTMLResponse)
-def upload_checks(upload_id: int, request: Request):
+def upload_checks(upload_id: int, request: Request, _: dict = Depends(require_editor)):
     upload = get_upload_record(upload_id)
     if upload is None:
         raise HTTPException(status_code=404, detail="Upload not found")
@@ -436,7 +557,12 @@ def upload_checks(upload_id: int, request: Request):
 
 
 @app.post("/uploads/{upload_id}/checks")
-async def upload_checks_submit(upload_id: int, request: Request, db: Session = Depends(get_db)):
+async def upload_checks_submit(
+    upload_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_editor),
+):
     upload = get_upload_record(upload_id)
     if upload is None:
         raise HTTPException(status_code=404, detail="Upload not found")
@@ -572,7 +698,12 @@ async def upload_checks_submit(upload_id: int, request: Request, db: Session = D
 
 
 @app.post("/uploads/{upload_id}/delete")
-def delete_upload(upload_id: int, request: Request, db: Session = Depends(get_db)):
+def delete_upload(
+    upload_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_editor),
+):
     upload = get_upload_record(upload_id)
     if upload is None:
         raise HTTPException(status_code=404, detail="Upload not found")
@@ -590,7 +721,7 @@ def delete_upload(upload_id: int, request: Request, db: Session = Depends(get_db
 
 
 @app.get("/datasets", response_class=HTMLResponse)
-def datasets_page(request: Request, db: Session = Depends(get_db)):
+def datasets_page(request: Request, db: Session = Depends(get_db), _: dict = Depends(require_viewer)):
     datasets = db.query(Dataset).order_by(Dataset.name).all()
     latest_runs = {}
     for dataset in datasets:
@@ -607,7 +738,9 @@ def datasets_page(request: Request, db: Session = Depends(get_db)):
 
 
 @app.get("/datasets/{dataset_id}", response_class=HTMLResponse)
-def dataset_detail(dataset_id: int, request: Request, db: Session = Depends(get_db)):
+def dataset_detail(
+    dataset_id: int, request: Request, db: Session = Depends(get_db), _: dict = Depends(require_viewer)
+):
     dataset = db.query(Dataset).filter(Dataset.id == dataset_id).first()
     if dataset is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
@@ -690,7 +823,7 @@ def dataset_detail(dataset_id: int, request: Request, db: Session = Depends(get_
 
 
 @app.post("/datasets/{dataset_id}/run-now")
-def run_now(dataset_id: int, db: Session = Depends(get_db)):
+def run_now(dataset_id: int, db: Session = Depends(get_db), _: dict = Depends(require_editor)):
     dataset = db.query(Dataset).filter(Dataset.id == dataset_id).first()
     if dataset is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
@@ -711,7 +844,13 @@ def run_now(dataset_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/datasets/{dataset_id}/checks/{check_name}/trend")
-def check_trend(dataset_id: int, check_name: str, n: int = 20, db: Session = Depends(get_db)):
+def check_trend(
+    dataset_id: int,
+    check_name: str,
+    n: int = 20,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_viewer),
+):
     if n < 1:
         raise HTTPException(status_code=400, detail="n must be >= 1")
     rows = (
@@ -749,7 +888,13 @@ def check_trend(dataset_id: int, check_name: str, n: int = 20, db: Session = Dep
 
 
 @app.get("/datasets/{dataset_id}/checks/{check_name}/breakdown")
-def check_breakdown(dataset_id: int, check_name: str, n: int = 10, db: Session = Depends(get_db)):
+def check_breakdown(
+    dataset_id: int,
+    check_name: str,
+    n: int = 10,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_viewer),
+):
     rows = (
         db.query(CheckResult, Run)
         .join(Run, CheckResult.run_id == Run.id)
@@ -785,6 +930,7 @@ def ack_alert(
     request: Request,
     acked_by: str | None = Form(None),
     db: Session = Depends(get_db),
+    _: dict = Depends(require_editor),
 ):
     alert = db.query(Alert).filter(Alert.id == alert_id).first()
     if alert is None:
@@ -799,7 +945,12 @@ def ack_alert(
 
 
 @app.get("/alerts", response_class=HTMLResponse)
-def alerts_page(request: Request, status: str = "OPEN", db: Session = Depends(get_db)):
+def alerts_page(
+    request: Request,
+    status: str = "OPEN",
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_viewer),
+):
     allowed_statuses = {"OPEN", "ACKED", "RESOLVED"}
     selected_status = status.upper()
     if selected_status not in allowed_statuses:
@@ -817,7 +968,9 @@ def alerts_page(request: Request, status: str = "OPEN", db: Session = Depends(ge
 
 
 @app.get("/runs/{run_id}", response_class=HTMLResponse)
-def run_detail(run_id: int, request: Request, db: Session = Depends(get_db)):
+def run_detail(
+    run_id: int, request: Request, db: Session = Depends(get_db), _: dict = Depends(require_viewer)
+):
     run = db.query(Run).filter(Run.id == run_id).first()
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
@@ -856,7 +1009,7 @@ def run_detail(run_id: int, request: Request, db: Session = Depends(get_db)):
 
 
 @app.get("/runs/{run_id}/events")
-def run_events(run_id: int, db: Session = Depends(get_db)):
+def run_events(run_id: int, db: Session = Depends(get_db), _: dict = Depends(require_viewer)):
     run = db.query(Run).filter(Run.id == run_id).first()
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
@@ -959,6 +1112,27 @@ def _build_check_payload(
 async def add_request_id(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
     request.state.request_id = request_id
+    user = None
+    user_id = request.session.get("user_id")
+    if user_id:
+        user = get_user_by_id(int(user_id))
+        if user:
+            user = {
+                "id": user["id"],
+                "email": user["email"],
+                "name": user["name"],
+                "role": user["role"],
+            }
+    request.state.current_user = user
+
+    public_paths = {"/health", "/login"}
+    if request.url.path not in public_paths and not request.url.path.startswith("/static"):
+        if user is None:
+            accept = request.headers.get("accept", "")
+            if "text/html" in accept:
+                return RedirectResponse(url=f"/login?next={request.url.path}", status_code=303)
+            return JSONResponse({"detail": "Authentication required"}, status_code=401)
+
     response = await call_next(request)
     response.headers["X-Request-ID"] = request_id
     return response

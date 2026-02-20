@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-header">
+  <h1 class="page-title">Login</h1>
+  <p class="page-subtitle">Sign in to access datasets and monitoring controls.</p>
+</section>
+
+<section class="stack" style="max-width: 460px;">
+  <article class="card">
+    {% if error %}
+    <div class="banner error">{{ error }}</div>
+    {% endif %}
+    <form method="post" action="/login" class="stack">
+      <input type="hidden" name="next" value="{{ request.query_params.get('next', '/datasets') }}" />
+      <label>
+        Email
+        <input type="text" name="email" required />
+      </label>
+      <label>
+        Password
+        <input type="password" name="password" required />
+      </label>
+      <button class="button" type="submit">Login</button>
+    </form>
+  </article>
+</section>
+{% endblock %}

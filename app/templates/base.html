@@ -183,6 +183,9 @@
         color: var(--status-neutral-fg);
         border-color: #cbd5e1;
       }
+      .badge.admin { background: #dbeafe; color: #1d4ed8; border-color: #93c5fd; }
+      .badge.editor { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
+      .badge.viewer { background: var(--status-neutral-bg); color: var(--status-neutral-fg); border-color: #cbd5e1; }
       .badge.neutral {
         background: var(--status-neutral-bg);
         color: var(--status-neutral-fg);
@@ -279,6 +282,12 @@
         border-radius: var(--radius-sm);
         min-width: 260px;
       }
+      input[type="password"] {
+        padding: 9px 10px;
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-sm);
+        min-width: 260px;
+      }
       input[type="number"],
       select {
         padding: 9px 10px;
@@ -299,6 +308,8 @@
 
       .stack { display: grid; gap: var(--space-4); }
       .actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+      .user-nav { display: flex; align-items: center; gap: var(--space-2); color: var(--color-muted); font-size: 14px; }
+      .inline-form { margin: 0; }
 
       @media (max-width: 900px) {
         main { padding: var(--space-4); }
@@ -315,6 +326,19 @@
           <a class="nav-link {% if request.url.path.startswith('/datasets') or request.url.path == '/' %}active{% endif %}" href="/datasets">Datasets</a>
           <a class="nav-link {% if request.url.path.startswith('/alerts') %}active{% endif %}" href="/alerts">Alerts</a>
           <a class="nav-link {% if request.url.path.startswith('/uploads') %}active{% endif %}" href="/uploads">Uploads</a>
+          {% if request.state.current_user and request.state.current_user.role == "ADMIN" %}
+          <a class="nav-link {% if request.url.path.startswith('/admin/users') %}active{% endif %}" href="/admin/users">Users</a>
+          {% endif %}
+        </div>
+        <div class="user-nav">
+          {% if request.state.current_user %}
+          <span>{{ request.state.current_user.name }} ({{ request.state.current_user.role }})</span>
+          <form method="post" action="/logout" class="inline-form">
+            <button class="button secondary" type="submit">Logout</button>
+          </form>
+          {% else %}
+          <a class="button secondary" href="/login">Login</a>
+          {% endif %}
         </div>
       </div>
     </nav>

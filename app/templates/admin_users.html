@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-header">
+  <h1 class="page-title">User Management</h1>
+  <p class="page-subtitle">Admins can create users and assign roles.</p>
+</section>
+
+<section class="stack">
+  <article class="card">
+    <h2 class="card-title">Create User</h2>
+    {% if error %}
+    <div class="banner error">{{ error }}</div>
+    {% endif %}
+    <form method="post" action="/admin/users" class="actions">
+      <input type="text" name="email" placeholder="email@example.com" required />
+      <input type="text" name="name" placeholder="Name" required />
+      <select name="role">
+        <option value="VIEWER">VIEWER</option>
+        <option value="EDITOR">EDITOR</option>
+        <option value="ADMIN">ADMIN</option>
+      </select>
+      <input type="password" name="password" placeholder="Temporary password" required />
+      <button class="button" type="submit">Create</button>
+    </form>
+  </article>
+
+  <article class="card">
+    <h2 class="card-title">Users</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Email</th>
+          <th>Role</th>
+          <th>Created</th>
+          <th>Update</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for user in users %}
+        <tr>
+          <td>{{ user.name }}</td>
+          <td>{{ user.email }}</td>
+          <td><span class="badge {{ user.role|lower }}">{{ user.role }}</span></td>
+          <td>{{ user.created_at }}</td>
+          <td>
+            <form method="post" action="/admin/users/{{ user.id }}/role" class="actions">
+              <select name="role">
+                <option value="VIEWER" {% if user.role == "VIEWER" %}selected{% endif %}>VIEWER</option>
+                <option value="EDITOR" {% if user.role == "EDITOR" %}selected{% endif %}>EDITOR</option>
+                <option value="ADMIN" {% if user.role == "ADMIN" %}selected{% endif %}>ADMIN</option>
+              </select>
+              <button class="button secondary" type="submit">Save</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </article>
+</section>
+{% endblock %}

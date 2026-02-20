@@ -5,6 +5,26 @@
   <p class="page-subtitle">Monitor health, freshness, and quality checks across configured datasets.</p>
 </section>
 
+<section class="card" style="margin-bottom: var(--space-4);">
+  <h2 class="card-title">Filters</h2>
+  <form method="get" action="/datasets" class="actions">
+    <select name="team">
+      <option value="">All teams</option>
+      {% for team in teams %}
+      <option value="{{ team }}" {% if selected_team == team %}selected{% endif %}>{{ team }}</option>
+      {% endfor %}
+    </select>
+    <select name="owner_user_id">
+      <option value="">All owners</option>
+      {% for user in users %}
+      <option value="{{ user.id }}" {% if selected_owner_user_id == user.id %}selected{% endif %}>{{ user.name }} ({{ user.email }})</option>
+      {% endfor %}
+    </select>
+    <button class="button" type="submit">Apply</button>
+    <a class="button secondary" href="/datasets">Reset</a>
+  </form>
+</section>
+
 <section class="dataset-grid">
   {% for dataset in datasets %}
   {% set latest = latest_runs[dataset.id] %}
@@ -14,6 +34,8 @@
     <div class="meta-row">
       <span><span class="meta-key">Table:</span> <span class="meta-value">{{ dataset.table_name }}</span></span>
       <span><span class="meta-key">Last Run:</span> <span class="meta-value">{{ latest.started_at if latest else "—" }}</span></span>
+      <span><span class="meta-key">Team:</span> <span class="meta-value">{{ dataset.owning_team or "—" }}</span></span>
+      <span><span class="meta-key">Owner:</span> <span class="meta-value">{{ owner_map[dataset.owner_user_id].name if dataset.owner_user_id and dataset.owner_user_id in owner_map else "—" }}</span></span>
     </div>
     <div style="margin-top: var(--space-4); display:flex; justify-content: space-between; align-items:center;">
       <span class="badge {{ status_value.lower() }}">{{ status_value }}</span>

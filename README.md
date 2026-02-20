@@ -14,6 +14,7 @@ Required:
 - `DATABASE_URL` - SQLAlchemy connection string for both the source database and app metadata storage. The app fails fast if this is missing.
 - `UPLOAD_RETENTION_DAYS` - optional, defaults to `7`; daily cleanup removes staged upload tables and marks upload records as deleted after this age.
 - `SESSION_SECRET` - session signing key for login cookies.
+- `APP_BASE_URL` - optional base URL used in alert payload dataset links (default `http://localhost:8000`).
 - `ALERT_WEBHOOK_URL` - if set, send JSON alerts for failures.
 - `SMTP_HOST`, `SMTP_PORT` (default 587), `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_TO` - email alerts.
 
@@ -87,3 +88,9 @@ After `make demo-break-flow`:
 - `ADMIN`: manage users + all editor/viewer actions
 - `EDITOR`: uploads, configure checks, trigger run-now, acknowledge alerts
 - `VIEWER`: read-only access to datasets/runs/alerts
+
+## Ownership + Team Routing
+- Datasets include `owner_user_id`, `owning_team`, and optional `slack_channel`.
+- On dataset detail, ADMIN/EDITOR can update owner/team/routing metadata.
+- `/datasets` supports filters by owner and team.
+- Alert webhook/email payload includes owner/team metadata and dataset link for routing.

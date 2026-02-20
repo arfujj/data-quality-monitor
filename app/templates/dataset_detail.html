@@ -13,6 +13,9 @@
       {% if dataset.timestamp_col %}
       <span><span class="meta-key">Timestamp:</span> <span class="meta-value">{{ dataset.timestamp_col }}</span></span>
       {% endif %}
+      <span><span class="meta-key">Owner:</span> <span class="meta-value">{{ owner_user.name if owner_user else "—" }}</span></span>
+      <span><span class="meta-key">Team:</span> <span class="meta-value">{{ dataset.owning_team or "—" }}</span></span>
+      <span><span class="meta-key">Slack:</span> <span class="meta-value">{{ dataset.slack_channel or "—" }}</span></span>
       <span>
         <span class="meta-key">Alert:</span>
         {% if current_alert %}
@@ -23,9 +26,25 @@
       </span>
     </div>
 
+    {% if can_edit_metadata %}
+    <form method="post" action="/datasets/{{ dataset.id }}/ownership" class="actions" style="margin-top: var(--space-4);">
+      <select name="owner_user_id">
+        <option value="">No owner</option>
+        {% for user in users %}
+        <option value="{{ user.id }}" {% if dataset.owner_user_id == user.id %}selected{% endif %}>{{ user.name }} ({{ user.email }})</option>
+        {% endfor %}
+      </select>
+      <input type="text" name="owning_team" placeholder="Owning team" value="{{ dataset.owning_team or '' }}" />
+      <input type="text" name="slack_channel" placeholder="#team-alerts" value="{{ dataset.slack_channel or '' }}" />
+      <button class="button secondary" type="submit">Save ownership</button>
+    </form>
+    {% endif %}
+
     <div class="actions" style="margin-top: var(--space-4);">
       <div id="run-error" class="banner error" style="display:none; margin:0;"></div>
+      {% if can_run_now %}
       <button class="button" id="run-now-button" type="button">Run now</button>
+      {% endif %}
       {% if current_alert and current_alert.status == "OPEN" %}
       <form method="post" action="/alerts/{{ current_alert.id }}/ack" class="actions">
         <input type="text" name="acked_by" placeholder="Acked by (optional)" />

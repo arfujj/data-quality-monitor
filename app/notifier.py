@@ -8,6 +8,7 @@ from typing import Iterable
 
 import httpx
 
+from app.auth_store import get_user_by_id
 from app.models import Alert, Dataset, Run, CheckResult
 
 
@@ -32,9 +33,21 @@ def _send_webhook(
     run: Run,
     failing_results: Iterable[CheckResult],
 ) -> None:
+    owner = get_user_by_id(dataset.owner_user_id) if dataset.owner_user_id else None
+    base_url = os.getenv("APP_BASE_URL", "http://localhost:8000").rstrip("/")
+    dataset_link = f"{base_url}/datasets/{dataset.id}"
+    owner_mention = owner["email"] if owner else None
     payload = {
         "alert_id": alert.id,
         "dataset": dataset.name,
+        "dataset_id": dataset.id,
+        "dataset_link": dataset_link,
+        "owner_user_id": dataset.owner_user_id,
+        "owner_name": owner["name"] if owner else None,
+        "owner_email": owner["email"] if owner else None,
+        "owner_mention": owner_mention,
+        "owning_team": dataset.owning_team,
+        "slack_channel": dataset.slack_channel,
         "run_id": run.id,
         "status": alert.status,
         "failing_checks": sorted({result.check_type for result in failing_results}),
@@ -52,6 +65,9 @@ def _send_email(
     run: Run,
     failing_results: Iterable[CheckResult],
 ) -> None:
+    owner = get_user_by_id(dataset.owner_user_id) if dataset.owner_user_id else None
+    base_url = os.getenv("APP_BASE_URL", "http://localhost:8000").rstrip("/")
+    dataset_link = f"{base_url}/datasets/{dataset.id}"
     message = EmailMessage()
     message["Subject"] = f"Data Quality Alert: {dataset.name}"
     message["From"] = os.getenv("SMTP_FROM", "alerts@localhost")
@@ -61,6 +77,14 @@ def _send_email(
             {
                 "alert_id": alert.id,
                 "dataset": dataset.name,
+                "dataset_id": dataset.id,
+                "dataset_link": dataset_link,
+                "owner_user_id": dataset.owner_user_id,
+                "owner_name": owner["name"] if owner else None,
+                "owner_email": owner["email"] if owner else None,
+                "owner_mention": owner["email"] if owner else None,
+                "owning_team": dataset.owning_team,
+                "slack_channel": dataset.slack_channel,
                 "run_id": run.id,
                 "status": alert.status,
                 "failing_checks": sorted({result.check_type for result in failing_results}),

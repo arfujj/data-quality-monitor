@@ -187,6 +187,20 @@ def _load_config_map() -> dict[str, dict]:
     return config_map
 
 
+def _ensure_dataset_metadata_columns() -> None:
+    ddl_statements = [
+        "ALTER TABLE datasets ADD COLUMN owner_user_id INTEGER NULL",
+        "ALTER TABLE datasets ADD COLUMN owning_team VARCHAR(255) NULL",
+        "ALTER TABLE datasets ADD COLUMN slack_channel VARCHAR(255) NULL",
+    ]
+    with ENGINE.begin() as conn:
+        for ddl in ddl_statements:
+            try:
+                conn.execute(text(ddl))
+            except Exception:
+                continue
+
+
 def _sync_datasets(db: Session, config_map: dict[str, dict]) -> None:
     for cfg in config_map.values():
         dataset = db.query(Dataset).filter(Dataset.name == cfg["name"]).first()
@@ -253,6 +267,7 @@ def _get_dataset_runtime_config(db: Session, dataset: Dataset) -> dict | None:
 @app.on_event("startup")
 def on_startup():
     Base.metadata.create_all(bind=ENGINE)
+    _ensure_dataset_metadata_columns()
     init_upload_metadata_db()
     init_auth_db()
     ensure_seed_admin_from_env()
@@ -649,11 +664,13 @@ async def upload_checks_submit(
 
     dataset = db.query(Dataset).filter(Dataset.name == dataset_name).first()
     if dataset is None:
+        current_user = getattr(request.state, "current_user", None) or {}
         dataset = Dataset(
             name=dataset_name,
             description=f"Uploaded dataset from {upload['original_filename']}",
             table_name=upload["table_name"],
             timestamp_col=timestamp_col,
+            owner_user_id=current_user.get("id"),
         )
         db.add(dataset)
         db.commit()
@@ -721,8 +738,20 @@ def delete_upload(
 
 
 @app.get("/datasets", response_class=HTMLResponse)
-def datasets_page(request: Request, db: Session = Depends(get_db), _: dict = Depends(require_viewer)):
-    datasets = db.query(Dataset).order_by(Dataset.name).all()
+def datasets_page(
+    request: Request,
+    team: str | None = None,
+    owner_user_id: int | None = None,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_viewer),
+):
+    query = db.query(Dataset)
+    team_filter = (team or "").strip()
+    if team_filter:
+        query = query.filter(Dataset.owning_team == team_filter)
+    if owner_user_id is not None:
+        query = query.filter(Dataset.owner_user_id == owner_user_id)
+    datasets = query.order_by(Dataset.name).all()
     latest_runs = {}
     for dataset in datasets:
         latest_runs[dataset.id] = (
@@ -731,9 +760,21 @@ def datasets_page(request: Request, db: Session = Depends(get_db), _: dict = Dep
             .order_by(Run.started_at.desc())
             .first()
         )
+    users = list_users()
+    owner_map = {u["id"]: u for u in users}
+    teams = sorted({d.owning_team for d in db.query(Dataset).all() if d.owning_team})
     return templates.TemplateResponse(
         "datasets.html",
-        {"request": request, "datasets": datasets, "latest_runs": latest_runs},
+        {
+            "request": request,
+            "datasets": datasets,
+            "latest_runs": latest_runs,
+            "users": users,
+            "owner_map": owner_map,
+            "teams": teams,
+            "selected_team": team_filter,
+            "selected_owner_user_id": owner_user_id,
+        },
     )
 
 
@@ -805,6 +846,14 @@ def dataset_detail(
             if current_status != "FAIL" and prev_status == "FAIL":
                 resolved_checks.append(name)
 
+    users = list_users()
+    owner_user = None
+    if dataset.owner_user_id is not None:
+        owner_user = next((u for u in users if u["id"] == dataset.owner_user_id), None)
+    current_user = getattr(request.state, "current_user", None) or {}
+    can_edit_metadata = current_user.get("role") in {"ADMIN", "EDITOR"}
+    can_run_now = current_user.get("role") in {"ADMIN", "EDITOR"}
+
     return templates.TemplateResponse(
         "dataset_detail.html",
         {
@@ -818,8 +867,37 @@ def dataset_detail(
             "incident_checks": incident_checks,
             "new_fail_checks": new_fail_checks,
             "resolved_checks": resolved_checks,
+            "owner_user": owner_user,
+            "users": users,
+            "can_edit_metadata": can_edit_metadata,
+            "can_run_now": can_run_now,
         },
     )
+
+
+@app.post("/datasets/{dataset_id}/ownership")
+async def dataset_ownership_update(
+    dataset_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_editor),
+):
+    dataset = db.query(Dataset).filter(Dataset.id == dataset_id).first()
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    form = await request.form()
+    owner_raw = str(form.get("owner_user_id") or "").strip()
+    team = str(form.get("owning_team") or "").strip() or None
+    slack_channel = str(form.get("slack_channel") or "").strip() or None
+    owner_user_id = int(owner_raw) if owner_raw else None
+    if owner_user_id is not None and get_user_by_id(owner_user_id) is None:
+        raise HTTPException(status_code=400, detail="Owner user not found")
+    dataset.owner_user_id = owner_user_id
+    dataset.owning_team = team
+    dataset.slack_channel = slack_channel
+    db.add(dataset)
+    db.commit()
+    return RedirectResponse(url=f"/datasets/{dataset.id}", status_code=303)
 
 
 @app.post("/datasets/{dataset_id}/run-now")

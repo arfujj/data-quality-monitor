@@ -101,3 +101,12 @@ After `make demo-break-flow`:
 - Incident fields include `assigned_to_user_id`, `severity` (`P1/P2/P3`), and editable `title`.
 - Notes are stored in `incident_notes` with author and timestamp.
 - Audit events are recorded in `incident_audit_logs` for ack, assign, resolve, and note creation.
+
+## Maintenance Windows (Dataset Snooze)
+- Dataset detail supports snooze/unsnooze with:
+  - relative duration (`30m`, `2h`, `1d`) or absolute timestamp (`YYYY-MM-DDTHH:MM:SS`)
+  - optional reason
+- While snoozed:
+  - checks still execute and results are stored
+  - incident state still updates
+  - outbound notifications are suppressed until `snoozed_until`

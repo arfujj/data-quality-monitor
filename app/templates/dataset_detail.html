@@ -16,6 +16,18 @@
       <span><span class="meta-key">Owner:</span> <span class="meta-value">{{ owner_user.name if owner_user else "—" }}</span></span>
       <span><span class="meta-key">Team:</span> <span class="meta-value">{{ dataset.owning_team or "—" }}</span></span>
       <span><span class="meta-key">Slack:</span> <span class="meta-value">{{ dataset.slack_channel or "—" }}</span></span>
+      <span><span class="meta-key">Snoozed By:</span> <span class="meta-value">{{ dataset.snoozed_by or "—" }}</span></span>
+      <span>
+        <span class="meta-key">Maintenance:</span>
+        {% if snooze_active %}
+          <span class="badge warn">Snoozed until {{ dataset.snoozed_until }}</span>
+          {% if dataset.snooze_reason %}
+          <span class="meta-value">({{ dataset.snooze_reason }})</span>
+          {% endif %}
+        {% else %}
+          <span class="badge neutral">Active</span>
+        {% endif %}
+      </span>
       <span>
         <span class="meta-key">Alert:</span>
         {% if current_alert %}
@@ -38,6 +50,18 @@
       <input type="text" name="slack_channel" placeholder="#team-alerts" value="{{ dataset.slack_channel or '' }}" />
       <button class="button secondary" type="submit">Save ownership</button>
     </form>
+
+    <form method="post" action="/datasets/{{ dataset.id }}/snooze" class="actions" style="margin-top: var(--space-2);">
+      <input type="text" name="duration" placeholder="30m / 2h / 1d" />
+      <input type="text" name="until" placeholder="YYYY-MM-DDTHH:MM:SS (optional)" />
+      <input type="text" name="reason" placeholder="Reason (optional)" value="{{ dataset.snooze_reason or '' }}" />
+      <button class="button secondary" type="submit">Snooze</button>
+    </form>
+    {% if snooze_active %}
+    <form method="post" action="/datasets/{{ dataset.id }}/unsnooze" class="actions" style="margin-top: var(--space-2);">
+      <button class="button secondary" type="submit">Unsnooze</button>
+    </form>
+    {% endif %}
     {% endif %}
 
     <div class="actions" style="margin-top: var(--space-4);">

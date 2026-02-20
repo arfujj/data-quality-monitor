@@ -54,6 +54,10 @@ def _add_incident_audit(
     )
 
 
+def _notifications_suppressed(dataset: Dataset, now: datetime) -> bool:
+    return bool(dataset.snoozed_until and dataset.snoozed_until > now)
+
+
 def run_dataset_checks(
     dataset: Dataset, config: dict[str, Any], db: Session, run: Run | None = None
 ) -> Run:
@@ -240,7 +244,8 @@ def _handle_incident_alerts(
             details={"run_id": run.id, "signature": signature},
         )
         db.commit()
-        send_notifications(alert, dataset, run, failing_results)
+        if not _notifications_suppressed(dataset, now):
+            send_notifications(alert, dataset, run, failing_results)
         return
 
     if current_alert.failing_checks_signature == signature:
@@ -268,7 +273,8 @@ def _handle_incident_alerts(
         details={"run_id": run.id, "signature": signature},
     )
     db.commit()
-    send_notifications(current_alert, dataset, run, failing_results)
+    if not _notifications_suppressed(dataset, now):
+        send_notifications(current_alert, dataset, run, failing_results)
 
 
 def _run_single_check(connector, dataset: Dataset, check: dict[str, Any], now: datetime):

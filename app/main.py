@@ -218,6 +218,32 @@ def _default_incident_title(dataset_name: str, signature: str) -> str:
     return f"{dataset_name}: data quality incident"
 
 
+def _parse_snooze_until(duration: str | None, until_text: str | None) -> datetime:
+    now = datetime.utcnow()
+    until_value = (until_text or "").strip()
+    if until_value:
+        try:
+            parsed = datetime.fromisoformat(until_value)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid until timestamp format") from exc
+        if parsed <= now:
+            raise HTTPException(status_code=400, detail="Snooze until must be in the future")
+        return parsed
+
+    token = (duration or "").strip().lower()
+    match = re.fullmatch(r"(\d+)\s*([mhd])", token)
+    if not match:
+        raise HTTPException(status_code=400, detail="Duration must be like 30m, 2h, or 1d")
+    amount = int(match.group(1))
+    unit = match.group(2)
+    if amount <= 0:
+        raise HTTPException(status_code=400, detail="Duration must be greater than 0")
+    delta = {"m": timedelta(minutes=amount), "h": timedelta(hours=amount), "d": timedelta(days=amount)}[
+        unit
+    ]
+    return now + delta
+
+
 def _add_incident_audit(
     db: Session,
     incident_id: int,
@@ -240,6 +266,9 @@ def _ensure_dataset_metadata_columns() -> None:
         "ALTER TABLE datasets ADD COLUMN owner_user_id INTEGER NULL",
         "ALTER TABLE datasets ADD COLUMN owning_team VARCHAR(255) NULL",
         "ALTER TABLE datasets ADD COLUMN slack_channel VARCHAR(255) NULL",
+        "ALTER TABLE datasets ADD COLUMN snoozed_until DATETIME NULL",
+        "ALTER TABLE datasets ADD COLUMN snooze_reason TEXT NULL",
+        "ALTER TABLE datasets ADD COLUMN snoozed_by VARCHAR(255) NULL",
     ]
     with ENGINE.begin() as conn:
         for ddl in ddl_statements:
@@ -935,6 +964,7 @@ def dataset_detail(
     current_user = getattr(request.state, "current_user", None) or {}
     can_edit_metadata = current_user.get("role") in {"ADMIN", "EDITOR"}
     can_run_now = current_user.get("role") in {"ADMIN", "EDITOR"}
+    snooze_active = bool(dataset.snoozed_until and dataset.snoozed_until > datetime.utcnow())
 
     return templates.TemplateResponse(
         "dataset_detail.html",
@@ -953,6 +983,7 @@ def dataset_detail(
             "users": users,
             "can_edit_metadata": can_edit_metadata,
             "can_run_now": can_run_now,
+            "snooze_active": snooze_active,
         },
     )
 
@@ -977,6 +1008,46 @@ async def dataset_ownership_update(
     dataset.owner_user_id = owner_user_id
     dataset.owning_team = team
     dataset.slack_channel = slack_channel
+    db.add(dataset)
+    db.commit()
+    return RedirectResponse(url=f"/datasets/{dataset.id}", status_code=303)
+
+
+@app.post("/datasets/{dataset_id}/snooze")
+async def dataset_snooze(
+    dataset_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_editor),
+):
+    dataset = db.query(Dataset).filter(Dataset.id == dataset_id).first()
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    form = await request.form()
+    duration = str(form.get("duration") or "").strip()
+    until_text = str(form.get("until") or "").strip()
+    reason = str(form.get("reason") or "").strip()
+    snoozed_until = _parse_snooze_until(duration, until_text)
+    dataset.snoozed_until = snoozed_until
+    dataset.snooze_reason = reason or None
+    dataset.snoozed_by = user.get("email")
+    db.add(dataset)
+    db.commit()
+    return RedirectResponse(url=f"/datasets/{dataset.id}", status_code=303)
+
+
+@app.post("/datasets/{dataset_id}/unsnooze")
+def dataset_unsnooze(
+    dataset_id: int,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_editor),
+):
+    dataset = db.query(Dataset).filter(Dataset.id == dataset_id).first()
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    dataset.snoozed_until = None
+    dataset.snooze_reason = None
+    dataset.snoozed_by = None
     db.add(dataset)
     db.commit()
     return RedirectResponse(url=f"/datasets/{dataset.id}", status_code=303)

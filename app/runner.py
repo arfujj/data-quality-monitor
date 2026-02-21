@@ -31,6 +31,7 @@ from app.sql_utils import validate_identifier
 from app.connectors.postgres import get_postgres_connector_from_env
 from app.models import Alert, CheckResult, Dataset, IncidentAuditLog, Run
 from app.notifier import send_notifications
+from app.audit import log_activity
 
 
 def _default_incident_title(dataset_name: str, signature: str) -> str:
@@ -202,6 +203,14 @@ def _handle_incident_alerts(
             open_alert.status = "RESOLVED"
             open_alert.last_seen_at = now
             db.add(open_alert)
+            log_activity(
+                db,
+                user_id=None,
+                action_type="RESOLVE",
+                entity_type="incident",
+                entity_id=open_alert.id,
+                metadata={"dataset_id": dataset.id, "run_id": run.id},
+            )
             _add_incident_audit(
                 db,
                 incident_id=open_alert.id,

@@ -119,3 +119,12 @@ After `make demo-break-flow`:
   - `schedule_enabled`: `true`/`false`
 - Scheduler registers one job per dataset when enabled.
 - Dataset detail page lets ADMIN/EDITOR edit schedule type, cadence, and enabled state.
+
+## Audit Log
+- Activity log captures:
+  - `login`, `create dataset`, `edit checks`, `run-now`, `ack`, `resolve`, `snooze`, `assign`, `add note`
+- Stored fields:
+  - `user_id`, `action_type`, `entity_type`, `entity_id`, `created_at`, `metadata_json`
+- Admin UI:
+  - `GET /audit` (ADMIN only) with filters by action/entity/user
+- Dataset and incident pages include recent activity tables.

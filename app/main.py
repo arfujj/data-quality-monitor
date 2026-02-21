@@ -20,6 +20,7 @@ import logging
 import threading
 
 from app.models import (
+    ActivityLog,
     Alert,
     CheckResult,
     Dataset,
@@ -28,6 +29,7 @@ from app.models import (
     IncidentNote,
     Run,
 )
+from app.audit import log_activity
 from app.runner import run_dataset_checks
 from app.scheduler import SCHEDULER, start_scheduler, stop_scheduler
 from app.upload_utils import (
@@ -262,12 +264,35 @@ def _add_incident_audit(
     db.add(entry)
 
 
+def _recent_activity_for_entity(
+    db: Session, entity_type: str, entity_id: int, limit: int = 10
+) -> list[dict]:
+    rows = (
+        db.query(ActivityLog)
+        .filter(ActivityLog.entity_type == entity_type, ActivityLog.entity_id == entity_id)
+        .order_by(ActivityLog.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    payload = []
+    for row in rows:
+        user = get_user_by_id(row.user_id) if row.user_id else None
+        meta = {}
+        if row.metadata_json:
+            try:
+                meta = json.loads(row.metadata_json)
+            except json.JSONDecodeError:
+                meta = {}
+        payload.append({"log": row, "user": user, "meta": meta})
+    return payload
+
+
 def _ensure_dataset_metadata_columns() -> None:
     ddl_statements = [
         "ALTER TABLE datasets ADD COLUMN owner_user_id INTEGER NULL",
         "ALTER TABLE datasets ADD COLUMN owning_team VARCHAR(255) NULL",
         "ALTER TABLE datasets ADD COLUMN slack_channel VARCHAR(255) NULL",
-        "ALTER TABLE datasets ADD COLUMN snoozed_until DATETIME NULL",
+        "ALTER TABLE datasets ADD COLUMN snoozed_until TIMESTAMP NULL",
         "ALTER TABLE datasets ADD COLUMN snooze_reason TEXT NULL",
         "ALTER TABLE datasets ADD COLUMN snoozed_by VARCHAR(255) NULL",
         "ALTER TABLE datasets ADD COLUMN schedule_type VARCHAR(20) NULL",
@@ -275,12 +300,12 @@ def _ensure_dataset_metadata_columns() -> None:
         "ALTER TABLE datasets ADD COLUMN cron_expression VARCHAR(255) NULL",
         "ALTER TABLE datasets ADD COLUMN schedule_enabled INTEGER NOT NULL DEFAULT 1",
     ]
-    with ENGINE.begin() as conn:
-        for ddl in ddl_statements:
-            try:
+    for ddl in ddl_statements:
+        try:
+            with ENGINE.begin() as conn:
                 conn.execute(text(ddl))
-            except Exception:
-                continue
+        except Exception:
+            continue
 
 
 def _ensure_incident_schema() -> None:
@@ -308,12 +333,12 @@ def _ensure_incident_schema() -> None:
         )
         """,
     ]
-    with ENGINE.begin() as conn:
-        for ddl in ddl_statements:
-            try:
+    for ddl in ddl_statements:
+        try:
+            with ENGINE.begin() as conn:
                 conn.execute(text(ddl))
-            except Exception:
-                continue
+        except Exception:
+            continue
 
 
 def _sync_datasets(db: Session, config_map: dict[str, dict]) -> None:
@@ -533,6 +558,19 @@ async def login_submit(request: Request):
             status_code=401,
         )
     request.session["user_id"] = user["id"]
+    db = SessionLocal()
+    try:
+        log_activity(
+            db,
+            user_id=user["id"],
+            action_type="LOGIN",
+            entity_type="user",
+            entity_id=user["id"],
+            metadata={"email": user["email"]},
+        )
+        db.commit()
+    finally:
+        db.close()
     next_url = str(form.get("next") or "/datasets")
     if not next_url.startswith("/"):
         next_url = "/datasets"
@@ -551,6 +589,52 @@ def admin_users(request: Request, _: dict = Depends(require_admin)):
     return templates.TemplateResponse(
         "admin_users.html",
         {"request": request, "users": users, "error": None},
+    )
+
+
+@app.get("/audit", response_class=HTMLResponse)
+def audit_page(
+    request: Request,
+    action_type: str | None = None,
+    entity_type: str | None = None,
+    user_id: int | None = None,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin),
+):
+    query = db.query(ActivityLog)
+    if action_type:
+        query = query.filter(ActivityLog.action_type == action_type)
+    if entity_type:
+        query = query.filter(ActivityLog.entity_type == entity_type)
+    if user_id is not None:
+        query = query.filter(ActivityLog.user_id == user_id)
+    rows = query.order_by(ActivityLog.created_at.desc()).limit(300).all()
+    users = list_users()
+    user_map = {u["id"]: u for u in users}
+    action_types = sorted({row[0] for row in db.query(ActivityLog.action_type).distinct().all() if row[0]})
+    entity_types = sorted({row[0] for row in db.query(ActivityLog.entity_type).distinct().all() if row[0]})
+    parsed_rows = []
+    for row in rows:
+        meta = {}
+        if row.metadata_json:
+            try:
+                meta = json.loads(row.metadata_json)
+            except json.JSONDecodeError:
+                meta = {}
+        parsed_rows.append({"log": row, "meta": meta})
+    return templates.TemplateResponse(
+        "audit.html",
+        {
+            "request": request,
+            "rows": parsed_rows,
+            "users": users,
+            "user_map": user_map,
+            "action_types": action_types,
+            "entity_types": entity_types,
+            "selected_action_type": action_type or "",
+            "selected_entity_type": entity_type or "",
+            "selected_user_id": user_id,
+        },
     )
 
 
@@ -775,7 +859,7 @@ async def upload_checks_submit(
     upload_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_editor),
+    user: dict = Depends(require_editor),
 ):
     upload = get_upload_record(upload_id)
     if upload is None:
@@ -862,14 +946,15 @@ async def upload_checks_submit(
         raise HTTPException(status_code=400, detail="Select at least one check before running.")
 
     dataset = db.query(Dataset).filter(Dataset.name == dataset_name).first()
+    created_dataset = False
     if dataset is None:
-        current_user = getattr(request.state, "current_user", None) or {}
+        created_dataset = True
         dataset = Dataset(
             name=dataset_name,
             description=f"Uploaded dataset from {upload['original_filename']}",
             table_name=upload["table_name"],
             timestamp_col=timestamp_col,
-            owner_user_id=current_user.get("id"),
+            owner_user_id=user.get("id"),
             schedule_enabled=0,
         )
         db.add(dataset)
@@ -900,6 +985,23 @@ async def upload_checks_submit(
         cfg_record.config_json = json.dumps(cfg_payload)
         cfg_record.updated_at = datetime.utcnow()
     db.add(cfg_record)
+    if created_dataset:
+        log_activity(
+            db,
+            user_id=user.get("id"),
+            action_type="CREATE_DATASET",
+            entity_type="dataset",
+            entity_id=dataset.id,
+            metadata={"name": dataset.name, "table_name": dataset.table_name},
+        )
+    log_activity(
+        db,
+        user_id=user.get("id"),
+        action_type="EDIT_CHECKS",
+        entity_type="dataset",
+        entity_id=dataset.id,
+        metadata={"checks_count": len(checks)},
+    )
     db.commit()
 
     run = Run(dataset_id=dataset.id, status="QUEUED")
@@ -1063,6 +1165,7 @@ def dataset_detail(
             schedule_summary = f"Cron: {dataset.cron_expression}"
         else:
             schedule_summary = "Enabled"
+    recent_activity = _recent_activity_for_entity(db, "dataset", dataset.id, limit=10)
 
     return templates.TemplateResponse(
         "dataset_detail.html",
@@ -1084,6 +1187,7 @@ def dataset_detail(
             "snooze_active": snooze_active,
             "schedule_enabled": schedule_enabled,
             "schedule_summary": schedule_summary,
+            "recent_activity": recent_activity,
         },
     )
 
@@ -1132,6 +1236,14 @@ async def dataset_snooze(
     dataset.snooze_reason = reason or None
     dataset.snoozed_by = user.get("email")
     db.add(dataset)
+    log_activity(
+        db,
+        user_id=user.get("id"),
+        action_type="SNOOZE",
+        entity_type="dataset",
+        entity_id=dataset.id,
+        metadata={"snoozed_until": snoozed_until.isoformat(), "reason": dataset.snooze_reason},
+    )
     db.commit()
     return RedirectResponse(url=f"/datasets/{dataset.id}", status_code=303)
 
@@ -1140,7 +1252,7 @@ async def dataset_snooze(
 def dataset_unsnooze(
     dataset_id: int,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_editor),
+    user: dict = Depends(require_editor),
 ):
     dataset = db.query(Dataset).filter(Dataset.id == dataset_id).first()
     if dataset is None:
@@ -1149,6 +1261,14 @@ def dataset_unsnooze(
     dataset.snooze_reason = None
     dataset.snoozed_by = None
     db.add(dataset)
+    log_activity(
+        db,
+        user_id=user.get("id"),
+        action_type="SNOOZE",
+        entity_type="dataset",
+        entity_id=dataset.id,
+        metadata={"cleared": True},
+    )
     db.commit()
     return RedirectResponse(url=f"/datasets/{dataset.id}", status_code=303)
 
@@ -1201,7 +1321,7 @@ async def dataset_schedule_update(
 
 
 @app.post("/datasets/{dataset_id}/run-now")
-def run_now(dataset_id: int, db: Session = Depends(get_db), _: dict = Depends(require_editor)):
+def run_now(dataset_id: int, db: Session = Depends(get_db), user: dict = Depends(require_editor)):
     dataset = db.query(Dataset).filter(Dataset.id == dataset_id).first()
     if dataset is None:
         raise HTTPException(status_code=404, detail="Dataset not found")
@@ -1213,6 +1333,15 @@ def run_now(dataset_id: int, db: Session = Depends(get_db), _: dict = Depends(re
     db.add(run)
     db.commit()
     db.refresh(run)
+    log_activity(
+        db,
+        user_id=user.get("id"),
+        action_type="RUN_NOW",
+        entity_type="dataset",
+        entity_id=dataset.id,
+        metadata={"run_id": run.id},
+    )
+    db.commit()
 
     worker = threading.Thread(
         target=_run_dataset_in_background, args=(dataset.id, run.id, cfg), daemon=True
@@ -1317,6 +1446,14 @@ def ack_alert(
     alert.acked_at = datetime.utcnow()
     alert.acked_by = acked_by or user.get("email")
     db.add(alert)
+    log_activity(
+        db,
+        user_id=user.get("id"),
+        action_type="ACK",
+        entity_type="incident",
+        entity_id=alert.id,
+        metadata={"dataset_id": alert.dataset_id, "acked_by": alert.acked_by},
+    )
     _add_incident_audit(
         db,
         incident_id=alert.id,
@@ -1405,6 +1542,7 @@ def alert_detail(
     users = list_users()
     assignee = get_user_by_id(alert.assigned_to_user_id) if alert.assigned_to_user_id else None
     can_edit_incident = user.get("role") in {"ADMIN", "EDITOR"}
+    recent_activity = _recent_activity_for_entity(db, "incident", alert.id, limit=12)
     return templates.TemplateResponse(
         "alert_detail.html",
         {
@@ -1417,6 +1555,7 @@ def alert_detail(
             "users": users,
             "assignee": assignee,
             "can_edit_incident": can_edit_incident,
+            "recent_activity": recent_activity,
         },
     )
 
@@ -1461,6 +1600,17 @@ async def alert_update(
         "assigned_to_user_id": alert.assigned_to_user_id,
     }
     if previous["assigned_to_user_id"] != after["assigned_to_user_id"]:
+        log_activity(
+            db,
+            user_id=user.get("id"),
+            action_type="ASSIGN",
+            entity_type="incident",
+            entity_id=alert.id,
+            metadata={
+                "before_assigned_to_user_id": previous["assigned_to_user_id"],
+                "after_assigned_to_user_id": after["assigned_to_user_id"],
+            },
+        )
         _add_incident_audit(
             db,
             incident_id=alert.id,
@@ -1512,6 +1662,14 @@ async def alert_add_note(
         created_at=datetime.utcnow(),
     )
     db.add(note)
+    log_activity(
+        db,
+        user_id=user.get("id"),
+        action_type="ADD_NOTE",
+        entity_type="incident",
+        entity_id=alert.id,
+        metadata={"preview": body[:120]},
+    )
     _add_incident_audit(
         db,
         incident_id=alert.id,

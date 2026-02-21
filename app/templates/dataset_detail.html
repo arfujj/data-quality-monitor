@@ -238,6 +238,34 @@
     <p>No failures yet.</p>
     {% endif %}
   </article>
+
+  <article class="card">
+    <h3 class="card-title">Recent Activity</h3>
+    {% if recent_activity %}
+    <table>
+      <thead>
+        <tr>
+          <th>At</th>
+          <th>User</th>
+          <th>Action</th>
+          <th>Metadata</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in recent_activity %}
+        <tr>
+          <td>{{ item.log.created_at }}</td>
+          <td>{{ item.user.name if item.user else "System" }}</td>
+          <td>{{ item.log.action_type }}</td>
+          <td><code>{{ item.meta }}</code></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p>No activity yet.</p>
+    {% endif %}
+  </article>
 </section>
 {% endblock %}
 

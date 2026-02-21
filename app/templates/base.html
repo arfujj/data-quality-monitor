@@ -328,6 +328,7 @@
           <a class="nav-link {% if request.url.path.startswith('/uploads') %}active{% endif %}" href="/uploads">Uploads</a>
           {% if request.state.current_user and request.state.current_user.role == "ADMIN" %}
           <a class="nav-link {% if request.url.path.startswith('/admin/users') %}active{% endif %}" href="/admin/users">Users</a>
+          <a class="nav-link {% if request.url.path.startswith('/audit') %}active{% endif %}" href="/audit">Audit</a>
           {% endif %}
         </div>
         <div class="user-nav">
